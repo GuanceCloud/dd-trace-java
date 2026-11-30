@@ -134,7 +134,9 @@ public abstract class HttpClientDecorator<REQUEST, RESPONSE> extends UriBasedCli
             traceConfig(span).getRequestHeaderTags().entrySet()) {
           String headerValue = getRequestHeader(request, headerTag.getKey());
           if (null != headerValue) {
-            span.setTag(headerTag.getValue(), headerValue);
+            span.setTag(
+                headerTag.getValue(),
+                Config.get().getHeaderTagDecoder().decode(headerTag.getKey(), headerValue));
           }
         }
       }
@@ -205,7 +207,9 @@ public abstract class HttpClientDecorator<REQUEST, RESPONSE> extends UriBasedCli
             traceConfig(span).getResponseHeaderTags().entrySet()) {
           String headerValue = getResponseHeader(response, headerTag.getKey());
           if (null != headerValue) {
-            span.setTag(headerTag.getValue(), headerValue);
+            span.setTag(
+                headerTag.getValue(),
+                Config.get().getHeaderTagDecoder().decode(headerTag.getKey(), headerValue));
           }
         }
       }

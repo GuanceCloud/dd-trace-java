@@ -6730,6 +6730,30 @@
         "aliases": []
       }
     ],
+    "DD_TRACE_HEADER_TAGS_DECODING_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": []
+      }
+    ],
+    "DD_TRACE_HEADER_TAGS_ENCODING": [
+      {
+        "version": "A",
+        "type": "string",
+        "default": "UTF-8",
+        "aliases": []
+      }
+    ],
+    "DD_TRACE_HEADER_TAGS_ENCODING_MAPPING": [
+      {
+        "version": "A",
+        "type": "map",
+        "default": null,
+        "aliases": []
+      }
+    ],
     "DD_TRACE_HEADER_TAGS_LEGACY_PARSING_ENABLED": [
       {
         "version": "A",

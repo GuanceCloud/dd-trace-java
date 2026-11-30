@@ -40,7 +40,8 @@ public class HttpServerRequestTracingHandler extends SimpleChannelUpstreamHandle
 
     if (!(msg.getMessage() instanceof HttpRequest)) {
       final Context storedContext = channelTraceContext.getServerContext();
-      captureRequestBody(channelTraceContext, AgentSpan.fromContext(storedContext), msg.getMessage());
+      captureRequestBody(
+          channelTraceContext, AgentSpan.fromContext(storedContext), msg.getMessage());
       if (storedContext == null) {
         ctx.sendUpstream(msg); // superclass does not throw
       } else {
@@ -161,7 +162,7 @@ public class HttpServerRequestTracingHandler extends SimpleChannelUpstreamHandle
       } else {
         formattedHeaders.append(",\n");
       }
-      String value = entry.getValue();
+      String value = Config.get().getHeaderTagDecoder().decode(entry.getKey(), entry.getValue());
       formattedHeaders
           .append("\"")
           .append(entry.getKey())

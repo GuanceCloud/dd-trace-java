@@ -61,7 +61,11 @@ public class Servlet2Advice {
             .append(headerName)
             .append("\":")
             .append("\"")
-            .append(httpServletRequest.getHeader(headerName).replace("\"", ""))
+            .append(
+                Config.get()
+                    .getHeaderTagDecoder()
+                    .decode(headerName, httpServletRequest.getHeader(headerName))
+                    .replace("\"", ""))
             .append("\"\n");
         count++;
       }
@@ -69,7 +73,7 @@ public class Servlet2Advice {
         requestHeader.append("}");
       }
     }
-    
+
     final boolean hasServletTrace = spanAttr instanceof AgentSpan;
     if (hasServletTrace) {
       final AgentSpan span = (AgentSpan) spanAttr;
