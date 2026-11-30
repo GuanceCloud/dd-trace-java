@@ -19,6 +19,7 @@ import datadog.trace.api.Config;
 import datadog.trace.api.DDSpanId;
 import datadog.trace.api.DDTraceId;
 import datadog.trace.api.Functions;
+import datadog.trace.api.HeaderTagDecoder;
 import datadog.trace.api.ProductTraceSource;
 import datadog.trace.api.TagMap;
 import datadog.trace.api.TraceConfig;
@@ -71,6 +72,7 @@ public abstract class ContextInterpreter implements AgentPropagation.KeyClassifi
   private final boolean aiGuardEnabled;
   private final boolean otelSemanticsEnabled;
   private boolean collectIpHeaders;
+  private final HeaderTagDecoder headerTagDecoder;
   private final boolean requestHeaderTagsCommaAllowed;
   private final int baggageMaxItems;
   private final int baggageMaxBytes;
@@ -90,6 +92,7 @@ public abstract class ContextInterpreter implements AgentPropagation.KeyClassifi
     this.aiGuardEnabled = config.isAiGuardEnabled();
     this.otelSemanticsEnabled = config.isTraceOtelSemanticsEnabled();
     this.propagationTagsFactory = PropagationTags.factory(config);
+    this.headerTagDecoder = config.getHeaderTagDecoder();
     this.requestHeaderTagsCommaAllowed = config.isRequestHeaderTagsCommaAllowed();
     this.baggageMaxItems = config.getTraceBaggageMaxItems();
     this.baggageMaxBytes = config.getTraceBaggageMaxBytes();
@@ -215,11 +218,14 @@ public abstract class ContextInterpreter implements AgentPropagation.KeyClassifi
     final String lowerCaseKey = toLowerCase(key);
     final String mappedKey = headerTags.get(lowerCaseKey);
     if (null != mappedKey) {
+      String headerValue =
+          requestHeaderTagsCommaAllowed ? value : HttpCodec.firstHeaderValue(value);
       tagLedger()
           .set(
               mappedKey,
-              HttpCodec.decode(
-                  requestHeaderTagsCommaAllowed ? value : HttpCodec.firstHeaderValue(value)));
+              headerTagDecoder.isEnabled()
+                  ? headerTagDecoder.decode(key, headerValue)
+                  : HttpCodec.decode(headerValue));
       return true;
     }
     return false;

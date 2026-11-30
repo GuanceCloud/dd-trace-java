@@ -84,6 +84,7 @@
 /internal-api/src/test                                 @DataDog/apm-java
 /internal-api/src/*/*/datadog/trace/advice/            @DataDog/apm-java
 /internal-api/src/*/*/datadog/trace/api/*.*            @DataDog/apm-java
+/internal-api/src/*/*/datadog/trace/api/HeaderTagDecoder* @DataDog/apm-java
 /internal-api/src/*/*/datadog/trace/api/cache/         @DataDog/apm-java
 /internal-api/src/*/*/datadog/trace/api/endpoint/      @DataDog/apm-java
 /internal-api/src/*/*/datadog/trace/api/env/           @DataDog/apm-java

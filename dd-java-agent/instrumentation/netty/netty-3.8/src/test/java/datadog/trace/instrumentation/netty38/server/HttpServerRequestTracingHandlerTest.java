@@ -2,6 +2,7 @@ package datadog.trace.instrumentation.netty38.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import datadog.trace.test.junit.utils.config.WithConfig;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import org.jboss.netty.buffer.ChannelBuffer;
@@ -12,6 +13,31 @@ import org.jboss.netty.handler.codec.http.HttpVersion;
 import org.junit.jupiter.api.Test;
 
 class HttpServerRequestTracingHandlerTest {
+
+  @WithConfig(key = "trace.header.tags.decoding.enabled", value = "true")
+  @WithConfig(key = "trace.header.tags.encoding.mapping", value = "x-request-desc:GBK")
+  @Test
+  void decodesAggregateRequestAndResponseHeaders() {
+    DefaultHttpRequest request = new DefaultHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, "/");
+    org.jboss.netty.handler.codec.http.HttpHeaders headers = request.headers();
+    headers.add(
+        "x-user-name",
+        new String("中文".getBytes(StandardCharsets.UTF_8), StandardCharsets.ISO_8859_1));
+    headers.add("x-request-desc", "%D6%D0%CE%C4");
+    String expected = "{\"x-user-name\":\"中文\",\n\"x-request-desc\":\"中文\"}";
+    assertEquals(expected, HttpServerRequestTracingHandler.formatHeaders(headers, true));
+    assertEquals(expected, HttpServerRequestTracingHandler.formatHeaders(headers, false));
+  }
+
+  @Test
+  void leavesAggregateHeadersUnchangedWhenDecodingIsDisabled() {
+    DefaultHttpRequest request = new DefaultHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, "/");
+    org.jboss.netty.handler.codec.http.HttpHeaders headers = request.headers();
+    headers.add("x-user-name", "%E4%B8%AD");
+    assertEquals(
+        "{\"x-user-name\":\"%E4%B8%AD\"}",
+        HttpServerRequestTracingHandler.formatHeaders(headers, true));
+  }
 
   @Test
   void capturesTheFirstTwoKiBWithoutChangingTheReaderIndex() {

@@ -64,6 +64,9 @@ public final class TracerConfig {
   public static final String TRACE_CLIENT_IP_RESOLVER_ENABLED = "trace.client-ip.resolver.enabled";
   public static final String TRACE_GIT_METADATA_ENABLED = "trace.git.metadata.enabled";
   public static final String HEADER_TAGS = "trace.header.tags";
+  public static final String HEADER_TAGS_DECODING_ENABLED = "trace.header.tags.decoding.enabled";
+  public static final String HEADER_TAGS_ENCODING = "trace.header.tags.encoding";
+  public static final String HEADER_TAGS_ENCODING_MAPPING = "trace.header.tags.encoding.mapping";
   public static final String REQUEST_HEADER_TAGS_COMMA_ALLOWED =
       "trace.request_header.tags.comma.allowed";
   public static final String REQUEST_HEADER_TAGS = "trace.request_header.tags";
@@ -184,8 +187,10 @@ public final class TracerConfig {
 
   public static final String TRACE_RESPONSE_BODY_ENABLED = "trace.response.body.enabled";
 
-  public static final String TRACE_RESPONSE_BODY_BLACKLIST_URLS = "trace.response.body.blacklist.urls";
-  public static final String TRACE_RESPONSE_BODY_WHITELIST_URLS = "trace.response.body.whitelist.urls";
+  public static final String TRACE_RESPONSE_BODY_BLACKLIST_URLS =
+      "trace.response.body.blacklist.urls";
+  public static final String TRACE_RESPONSE_BODY_WHITELIST_URLS =
+      "trace.response.body.whitelist.urls";
 
   public static final String TRACE_RESPONSE_BODY_ENCODING = "trace.response.body.encoding";
 

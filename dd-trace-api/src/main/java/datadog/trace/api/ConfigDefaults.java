@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Set;
 
 public final class ConfigDefaults {
+  public static final String DEFAULT_HEADER_TAGS_ENCODING = "UTF-8";
 
   static final BitSet DEFAULT_HTTP_SERVER_ERROR_STATUSES;
   static final BitSet DEFAULT_HTTP_CLIENT_ERROR_STATUSES;
@@ -356,7 +357,8 @@ public final class ConfigDefaults {
   static final boolean DEFAULT_PEER_HOSTNAME_FROM_CONFIG_ENABLED = false;
 
   static final String DEFAULT_LOG_PATTERN =
-      "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger - [%method,%line] %X{dd.service} %X{dd.trace_id} %X{dd.span_id} - %msg%n";
+      "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger - [%method,%line] %X{dd.service}"
+          + " %X{dd.trace_id} %X{dd.span_id} - %msg%n";
 
   static final boolean DEFAULT_LOG_PATTERN_REPLACE = false;
   static final boolean DEFAULT_LOG_PATTERN_INJECT = false;

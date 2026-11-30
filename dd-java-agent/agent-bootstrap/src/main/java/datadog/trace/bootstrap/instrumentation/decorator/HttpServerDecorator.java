@@ -504,7 +504,7 @@ public abstract class HttpServerDecorator<REQUEST, CONNECTION, RESPONSE, REQUEST
       span.setHttpStatusCode(status);
       if (HTTP_ERROR_ENBALED && CLIENT_ERROR_STATUSES.get(status)) {
         span.setError(true);
-      }else
+      } else
       // explicitly set here because some other decorators might already set an error without
       // looking at the status code
       // XXX: the logic is questionable: span.error becomes equivalent to status 5xx,
@@ -867,6 +867,7 @@ public abstract class HttpServerDecorator<REQUEST, CONNECTION, RESPONSE, REQUEST
 
     @Override
     public boolean accept(String key, String value) {
+      value = Config.get().getHeaderTagDecoder().decode(key, value);
       if (wildcardHeaderPrefix != null) {
         span.setTag((wildcardHeaderPrefix + key).toLowerCase(Locale.ROOT), value);
       }

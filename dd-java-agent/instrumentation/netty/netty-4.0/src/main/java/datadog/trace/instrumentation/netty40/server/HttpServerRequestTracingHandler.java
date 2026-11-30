@@ -184,7 +184,7 @@ public class HttpServerRequestTracingHandler extends ChannelInboundHandlerAdapte
       } else {
         formattedHeaders.append(",\n");
       }
-      String value = entry.getValue();
+      String value = Config.get().getHeaderTagDecoder().decode(entry.getKey(), entry.getValue());
       formattedHeaders
           .append("\"")
           .append(entry.getKey())

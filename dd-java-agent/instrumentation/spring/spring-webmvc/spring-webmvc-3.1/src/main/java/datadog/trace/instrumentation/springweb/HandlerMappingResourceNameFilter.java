@@ -70,44 +70,53 @@ public class HandlerMappingResourceNameFilter extends OncePerRequestFilter imple
       AgentSpan span = (AgentSpan) parentSpan;
       if (tracerHeader && !requestBodyEnabled && !responseBodyEnabled) {
         filterChain.doFilter(request, response);
-        buildHeaderTags(span,request, response);
+        buildHeaderTags(span, request, response);
         return;
       }
 
       ContentCachingRequestWrapper requestWrapper = null;
-      if (requestBodyEnabled){
+      if (requestBodyEnabled) {
         requestWrapper = new ContentCachingRequestWrapper(request);
       }
-      String contextType = requestWrapper==null?request.getContentType():requestWrapper.getContentType();
-      String methodType = requestWrapper==null?request.getMethod():requestWrapper.getMethod();
-      String url = requestWrapper==null?request.getRequestURI():requestWrapper.getRequestURI();
+      String contextType =
+          requestWrapper == null ? request.getContentType() : requestWrapper.getContentType();
+      String methodType = requestWrapper == null ? request.getMethod() : requestWrapper.getMethod();
+      String url =
+          requestWrapper == null ? request.getRequestURI() : requestWrapper.getRequestURI();
       boolean hasBlackList = false;
-      if (!isEmpty(Config.get().getTracerResponseBodyBlackListUrls())){
-        hasBlackList = Arrays.stream(Config.get().getTracerResponseBodyBlackListUrls().split(",")).anyMatch(uri -> uri.equals(url));
+      if (!isEmpty(Config.get().getTracerResponseBodyBlackListUrls())) {
+        hasBlackList =
+            Arrays.stream(Config.get().getTracerResponseBodyBlackListUrls().split(","))
+                .anyMatch(uri -> uri.equals(url));
       }
       String whiteList = "";
       whiteList = Config.get().getTracerResponseBodyWhiteListUrls();
       boolean hasWhiteList;
-      if (isEmpty(whiteList)){
+      if (isEmpty(whiteList)) {
         hasWhiteList = true;
-      }else{
+      } else {
         hasWhiteList = matchPath(url, whiteList.split(","));
       }
 
       ContentCachingResponseWrapper responseWrapper = null;
       boolean responseBodyEnabledTmp = responseBodyEnabled && !hasBlackList && hasWhiteList;
-      if (responseBodyEnabledTmp){
+      if (responseBodyEnabledTmp) {
         responseWrapper = new ContentCachingResponseWrapper(response);
       }
-      filterChain.doFilter(requestWrapper==null?request:requestWrapper, responseWrapper==null?response:responseWrapper);
-      byte[] data =null;
+      filterChain.doFilter(
+          requestWrapper == null ? request : requestWrapper,
+          responseWrapper == null ? response : responseWrapper);
+      byte[] data = null;
       if (responseBodyEnabledTmp) {
         // 必须放到 filterChain.doFilter 之后，否则 responseWrapper.getContentAsByteArray() 为空
         data = responseWrapper.getContentAsByteArray();
         responseWrapper.copyBodyToResponse();
       }
       if (tracerHeader) {
-        buildHeaderTags(span,requestWrapper==null?request:requestWrapper, responseWrapper==null?response:responseWrapper);
+        buildHeaderTags(
+            span,
+            requestWrapper == null ? request : requestWrapper,
+            responseWrapper == null ? response : responseWrapper);
       }
 
       if (Config.get().isTracerRequestBodyEnabled()
@@ -115,7 +124,7 @@ public class HandlerMappingResourceNameFilter extends OncePerRequestFilter imple
           && isSupportedRequestBodyContentType(contextType)) {
         span.setTag("request_body", decodeRequestBody(requestWrapper));
       }
-      int dataLength = data==null?0:data.length;
+      int dataLength = data == null ? 0 : data.length;
       if (log.isDebugEnabled()) {
         log.debug(
             "traceId:{},spanId:{},url:{},dataLength:{},responseBodyEnabledTmp:{}",
@@ -206,9 +215,9 @@ public class HandlerMappingResourceNameFilter extends OncePerRequestFilter imple
       else if (pattern.startsWith("/*/")) {
         String suffix = pattern.substring(2);
         String[] pathSegments = requestPath.split("/");
-        if (pathSegments.length == 3 &&
-            !pathSegments[1].isEmpty() &&
-            pathSegments[2].equals(suffix.substring(1))) {
+        if (pathSegments.length == 3
+            && !pathSegments[1].isEmpty()
+            && pathSegments[2].equals(suffix.substring(1))) {
           return true;
         }
       }
@@ -241,7 +250,8 @@ public class HandlerMappingResourceNameFilter extends OncePerRequestFilter imple
     return new String(requestWrapper.getContentAsByteArray(), charset);
   }
 
-  private void buildHeaderTags(AgentSpan span,final HttpServletRequest request, final HttpServletResponse response) {
+  private void buildHeaderTags(
+      AgentSpan span, final HttpServletRequest request, final HttpServletResponse response) {
     StringBuffer requestHeader = new StringBuffer("");
     StringBuffer responseHeader = new StringBuffer("");
     Enumeration<String> headerNames = request.getHeaderNames();
@@ -258,7 +268,11 @@ public class HandlerMappingResourceNameFilter extends OncePerRequestFilter imple
           .append(headerName)
           .append("\":")
           .append("\"")
-          .append(request.getHeader(headerName).replace("\"", ""))
+          .append(
+              Config.get()
+                  .getHeaderTagDecoder()
+                  .decode(headerName, request.getHeader(headerName))
+                  .replace("\"", ""))
           .append("\"");
       count++;
     }
@@ -277,7 +291,8 @@ public class HandlerMappingResourceNameFilter extends OncePerRequestFilter imple
           .append(headerName)
           .append("\":")
           .append("\"")
-          .append(response.getHeader(headerName))
+          .append(
+              Config.get().getHeaderTagDecoder().decode(headerName, response.getHeader(headerName)))
           .append("\"");
       count++;
     }
@@ -288,6 +303,7 @@ public class HandlerMappingResourceNameFilter extends OncePerRequestFilter imple
     span.setTag("request_header", requestHeader.toString());
     span.setTag("response_header", responseHeader.toString());
   }
+
   /**
    * When a HandlerMapping matches a request, it sets HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE
    * as an attribute on the request. This attribute is read by

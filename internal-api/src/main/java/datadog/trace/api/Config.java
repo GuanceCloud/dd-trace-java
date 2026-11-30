@@ -93,6 +93,7 @@ import static datadog.trace.api.ConfigDefaults.DEFAULT_FEATURE_FLAGGING_CONFIGUR
 import static datadog.trace.api.ConfigDefaults.DEFAULT_FEATURE_FLAGGING_CONFIGURATION_SOURCE_REQUEST_TIMEOUT_SECONDS;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_GRPC_CLIENT_ERROR_STATUSES;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_GRPC_SERVER_ERROR_STATUSES;
+import static datadog.trace.api.ConfigDefaults.DEFAULT_HEADER_TAGS_ENCODING;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_HEALTH_METRICS_ENABLED;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_HTTP_CLIENT_ERROR_STATUSES;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_HTTP_CLIENT_SPLIT_BY_DOMAIN;
@@ -689,6 +690,9 @@ import static datadog.trace.api.config.TracerConfig.CLOCK_SYNC_PERIOD;
 import static datadog.trace.api.config.TracerConfig.ENABLE_TRACE_AGENT_V05;
 import static datadog.trace.api.config.TracerConfig.FORCE_CLEAR_TEXT_HTTP_FOR_INTAKE_CLIENT;
 import static datadog.trace.api.config.TracerConfig.HEADER_TAGS;
+import static datadog.trace.api.config.TracerConfig.HEADER_TAGS_DECODING_ENABLED;
+import static datadog.trace.api.config.TracerConfig.HEADER_TAGS_ENCODING;
+import static datadog.trace.api.config.TracerConfig.HEADER_TAGS_ENCODING_MAPPING;
 import static datadog.trace.api.config.TracerConfig.HTTP_CLIENT_ERROR_STATUSES;
 import static datadog.trace.api.config.TracerConfig.HTTP_ERROR_ENABLED;
 import static datadog.trace.api.config.TracerConfig.HTTP_SERVER_ERROR_STATUSES;
@@ -990,6 +994,7 @@ public class Config {
   private final Map<String, String> tags;
   private final Map<String, String> spanTags;
   private final Map<String, String> jmxTags;
+  private final HeaderTagDecoder headerTagDecoder;
   private final Map<String, String> requestHeaderTags;
   private final Map<String, String> responseHeaderTags;
   private final Map<String, String> baggageMapping;
@@ -1847,6 +1852,11 @@ public class Config {
           configProvider.getMergedMapWithOptionalMappings(
               "http.response.headers.", true, HEADER_TAGS, RESPONSE_HEADER_TAGS);
     }
+    headerTagDecoder =
+        new HeaderTagDecoder(
+            configProvider.getBoolean(HEADER_TAGS_DECODING_ENABLED, false),
+            configProvider.getString(HEADER_TAGS_ENCODING, DEFAULT_HEADER_TAGS_ENCODING),
+            configProvider.getMergedMap(HEADER_TAGS_ENCODING_MAPPING));
     requestHeaderTagsCommaAllowed =
         configProvider.getBoolean(REQUEST_HEADER_TAGS_COMMA_ALLOWED, true);
 
@@ -3906,6 +3916,10 @@ public class Config {
 
   public Map<String, String> getServiceMapping() {
     return serviceMapping;
+  }
+
+  public HeaderTagDecoder getHeaderTagDecoder() {
+    return headerTagDecoder;
   }
 
   public Map<String, String> getRequestHeaderTags() {
@@ -6968,6 +6982,8 @@ public class Config {
         + spanTags
         + ", jmxTags="
         + jmxTags
+        + ", headerTagDecoder="
+        + headerTagDecoder
         + ", requestHeaderTags="
         + requestHeaderTags
         + ", responseHeaderTags="
