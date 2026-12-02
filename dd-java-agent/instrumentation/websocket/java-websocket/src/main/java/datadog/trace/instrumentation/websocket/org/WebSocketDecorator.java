@@ -50,7 +50,7 @@ public abstract class WebSocketDecorator extends BaseDecorator {
   protected abstract CharSequence spanKind();
 
   public AgentSpan open(WebSocket conn, Handshakedata handshake) {
-    
+
     AgentSpanContext parentContext = extractContextAndGetSpanContext(handshake, GETTER);
     AgentSpan span = startSpan(instrumentationNames()[0],WEBSOCKET_OPEN,parentContext);
     span.setTag(REMOTE_ADDRESS, conn.getRemoteSocketAddress().toString());

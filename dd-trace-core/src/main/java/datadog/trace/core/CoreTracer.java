@@ -843,14 +843,12 @@ public class CoreTracer implements AgentTracer.TracerAPI, TracerFlare.Reporter {
     final SharedCommunicationObjects sco = sharedCommunicationObjects;
     // asynchronously create these aggregator/export components to avoid triggering
     // expensive classloading during the tracer initialisation.
-    sharedCommunicationObjects.whenReady(
-        () ->
-            AgentTaskScheduler.get()
-                .execute(
-                    () -> {
-                      startMetricsAggregation(config, sco);
-                      maybeStartLogsExport(config);
-                    }));
+    sharedCommunicationObjects.whenReady(() ->
+        AgentTaskScheduler.get()
+            .execute(() -> {
+              startMetricsAggregation(config, sco);
+              maybeStartLogsExport(config);
+            }));
 
     if (dataStreamsMonitoring == null) {
       // Avoid DSM in bazel hermetic mode
@@ -937,7 +935,7 @@ public class CoreTracer implements AgentTracer.TracerAPI, TracerFlare.Reporter {
 
     registerClassLoader(ClassLoader.getSystemClassLoader());
 
-    StatusLogger.logStatus(config);
+    StatusLogger.logStatus(config, initialSampler);
 
     this.profilingContextIntegration = profilingContextIntegration;
     this.injectBaggageAsTags = injectBaggageAsTags;
@@ -2291,7 +2289,6 @@ public class CoreTracer implements AgentTracer.TracerAPI, TracerFlare.Reporter {
       if (serviceName == null) {
         final Pair<String, CharSequence> serviceNameAndSource =
             traceConfig.getPreferredServiceNameAndSource();
-        ;
         if (serviceNameAndSource != null && serviceNameAndSource.hasLeft()) {
           serviceName = serviceNameAndSource.getLeft();
           serviceNameSource = serviceNameAndSource.getRight();
@@ -2478,7 +2475,8 @@ public class CoreTracer implements AgentTracer.TracerAPI, TracerFlare.Reporter {
      * Resets the {@link ReusableSingleSpanBuilder}, so it may be used to build another single span
      *
      * @returns <code>true</code> if the reset was successful, otherwise <code>false</code> if this
-     *     <code>ReusableSingleSpanBuilder</code> is still "in-use".
+     *     <code>
+     *     ReusableSingleSpanBuilder</code> is still "in-use".
      */
     final boolean reset(String instrumentationName, CharSequence operationName) {
       if (this.inUse) return false;

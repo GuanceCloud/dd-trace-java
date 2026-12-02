@@ -79,4 +79,3 @@ public  class ConsumerImplInstrumentation extends InstrumenterModule.Tracing
     }
   }
 }
-

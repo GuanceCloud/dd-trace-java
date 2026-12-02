@@ -156,8 +156,7 @@ class NettyResponseBodyForkedTest extends NettyHttpServerTestSupport {
       response.headers().set(CONTENT_TYPE, contentType);
       response.headers().set(TRANSFER_ENCODING, CHUNKED);
       ctx.write(response);
-      ctx.writeAndFlush(
-          new DefaultLastHttpContent(Unpooled.copiedBuffer(body, UTF_8)));
+      ctx.writeAndFlush(new DefaultLastHttpContent(Unpooled.copiedBuffer(body, UTF_8)));
     }
   }
 }

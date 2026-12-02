@@ -201,7 +201,8 @@ class XRayHttpCodec {
             if (interpreter.traceId == null || interpreter.traceId == DDTraceId.ZERO) {
               interpreter.traceId =
                   // DD128bTraceId.from(part.substring(ROOT_PREFIX.length()).replace("-",""));
-                  DD128bTraceId.fromHex(part.substring(ROOT_PREFIX.length()).replace("-",""), 0, 32, true);
+                  DD128bTraceId.fromHex(
+                      part.substring(ROOT_PREFIX.length()).replace("-", ""), 0, 32, true);
               // DD64bTraceId.fromHex(part.substring(ROOT_PREAMBLE + TRACE_ID_PADDING.length()));
             }
           } else if (part.startsWith(PARENT_PREFIX)) {

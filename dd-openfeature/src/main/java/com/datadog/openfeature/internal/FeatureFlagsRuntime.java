@@ -17,6 +17,7 @@ import com.datadog.openfeature.internal.exposure.ExposurePipeline;
 import com.datadog.openfeature.internal.flagevaluation.FlagEvaluationPipeline;
 import com.datadog.openfeature.internal.ufc.ServerConfiguration;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -30,8 +31,8 @@ import org.slf4j.LoggerFactory;
 /**
  * The Feature Flags runtime: configuration delivery and event pipelines. A single runtime is shared
  * by all the providers of a class loader, and stopped when the last one releases it, or when the
- * application shuts down: by the Datadog Java agent before the JVM shutdown hooks run when
- * attached, or by a JVM shutdown hook otherwise.
+ * application shuts down: by the Datadog Java agent shutdown when attached, or by a JVM shutdown
+ * hook otherwise.
  */
 public final class FeatureFlagsRuntime {
   private static final Logger LOGGER = LoggerFactory.getLogger(FeatureFlagsRuntime.class);
@@ -99,11 +100,17 @@ public final class FeatureFlagsRuntime {
       throw new IllegalStateException("Feature Flags is disabled");
     }
     final boolean remoteConfig = CONFIGURATION_SOURCE_REMOTE_CONFIG.equals(sourceName);
+    // Before any logging or service lookup, so a failing logging backend cannot hide the cause.
+    if (!remoteConfig
+        && CdnConfigurationSource.isManagedEndpoint(settings)
+        && settings.apiKey() == null) {
+      throw new MissingApiKeyException();
+    }
+    LOGGER.debug("Feature Flags runtime starting: configurationSource={}", sourceName);
     final RuntimeServices services = new RuntimeServices(bridge.healthMetrics());
     final ConfigurationService source;
     final EventTransport transport;
     if (remoteConfig) {
-      // TODO Support Remote Configuration without the Datadog Java agent.
       final ConfigurationSource remoteConfiguration;
       try {
         remoteConfiguration = bridge.remoteConfiguration();
@@ -149,6 +156,11 @@ public final class FeatureFlagsRuntime {
                 context,
                 services)
             : null;
+    LOGGER.debug(
+        "Feature Flags event delivery: transport={}, exposures={}, evaluationCounts={}",
+        transport.getClass().getSimpleName(),
+        exposures != null ? "enabled" : "disabled",
+        evaluations != null ? "enabled" : "disabled");
     return new FeatureFlagsRuntime(source, exposures, evaluations);
   }
 
@@ -160,6 +172,20 @@ public final class FeatureFlagsRuntime {
               + " Remote Configuration enabled; attach a compatible agent or configure"
               + " DD_FEATURE_FLAGS_CONFIGURATION_SOURCE=agentless for CDN delivery",
           cause);
+    }
+  }
+
+  /**
+   * Signals a missing API key for the managed CDN endpoint, before any runtime resources have been
+   * started: the endpoint rejects unauthenticated requests, so no configuration can arrive.
+   */
+  public static final class MissingApiKeyException extends IllegalStateException {
+    private MissingApiKeyException() {
+      super(
+          "DD_API_KEY is required for the default Datadog Feature Flagging endpoint; set DD_API_KEY,"
+              + " set DD_FEATURE_FLAGS_CONFIGURATION_SOURCE_AGENTLESS_BASE_URL, or attach"
+              + " dd-java-agent and set DD_FEATURE_FLAGS_CONFIGURATION_SOURCE=remote_config to load"
+              + " flags through the Datadog Agent");
     }
   }
 
@@ -255,16 +281,34 @@ public final class FeatureFlagsRuntime {
     if (this.exposures != null) {
       this.exposures.awaitTermination(deadline);
     }
+    // Logged last: a diagnostic must not get in the way of the cleanup.
+    LOGGER.debug("Feature Flags runtime stopped");
   }
 
   private void onConfiguration(@Nullable final ServerConfiguration configuration) {
-    this.configuration = configuration;
-    for (final Consumer<ServerConfiguration> listener : this.listeners) {
+    final Iterator<Consumer<ServerConfiguration>> snapshot;
+    synchronized (this.listeners) {
+      this.configuration = configuration;
+      snapshot = this.listeners.iterator();
+    }
+    while (snapshot.hasNext()) {
+      final Consumer<ServerConfiguration> listener = snapshot.next();
       try {
         listener.accept(configuration);
       } catch (final RuntimeException e) {
         LOGGER.warn("Feature Flags configuration listener failed", e);
       }
+    }
+    // Logged last: a diagnostic must not keep the configuration from being applied.
+    if (configuration == null) {
+      LOGGER.debug("Feature Flags configuration removed");
+    } else if (LOGGER.isDebugEnabled()) {
+      LOGGER.debug(
+          "Feature Flags configuration applied: flags={}, invalidFlags={}, configurationEnv={}, createdAt={}",
+          configuration.flags == null ? "missing" : configuration.flags.size(),
+          configuration.invalidFlags == null ? 0 : configuration.invalidFlags.size(),
+          configuration.environment == null ? null : configuration.environment.name,
+          configuration.createdAt);
     }
   }
 
@@ -274,10 +318,13 @@ public final class FeatureFlagsRuntime {
    * @param listener the listener to add.
    */
   public void addConfigurationListener(final Consumer<ServerConfiguration> listener) {
-    this.listeners.add(listener);
-    final ServerConfiguration current = this.configuration;
-    if (current != null) {
-      listener.accept(current);
+    // Keep registration and replay atomic with notification snapshots.
+    synchronized (this.listeners) {
+      this.listeners.add(listener);
+      final ServerConfiguration current = this.configuration;
+      if (current != null) {
+        listener.accept(current);
+      }
     }
   }
 

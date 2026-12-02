@@ -90,12 +90,12 @@ public class SqsInterceptor extends RequestHandler2 {
 
   private Context newContext(AmazonWebServiceRequest request, String queueUrl) {
     AgentSpan span = newSpan(request);
-    Context context = span;
-    if (traceConfig().isDataStreamsEnabled()) {
-      DataStreamsContext dsmContext = DataStreamsContext.fromTags(getTags(queueUrl));
-      context = context.with(dsmContext);
+    // With DSM off the DSM propagator injects nothing, so skip building its tags and context.
+    if (!traceConfig().isDataStreamsEnabled()) {
+      return span;
     }
-    return context;
+    DataStreamsContext dsmContext = DataStreamsContext.fromTags(getTags(queueUrl));
+    return span.with(dsmContext);
   }
 
   private AgentSpan newSpan(AmazonWebServiceRequest request) {

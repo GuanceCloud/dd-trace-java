@@ -8,6 +8,7 @@ import static datadog.trace.instrumentation.netty41.AttributeKeys.RESPONSE_BODY_
 import static datadog.trace.instrumentation.netty41.AttributeKeys.WEBSOCKET_SENDER_HANDLER_CONTEXT;
 import static datadog.trace.instrumentation.netty41.server.HttpServerRequestTracingHandler.append;
 import static datadog.trace.instrumentation.netty41.server.NettyHttpServerDecorator.DECORATE;
+import static datadog.trace.instrumentation.netty41.server.NettyHttpServerDecorator.isNettyNativeClientAbort;
 
 import datadog.context.Context;
 import datadog.context.ContextScope;
@@ -30,6 +31,7 @@ import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.LastHttpContent;
 import io.netty.util.concurrent.Future;
 import java.io.ByteArrayOutputStream;
+import java.nio.channels.ClosedChannelException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Locale;
@@ -283,10 +285,22 @@ public class HttpServerResponseTracingHandler extends ChannelOutboundHandlerAdap
       final AgentSpan span,
       final Future<?> future,
       final Channel channel) {
-    if (!future.isSuccess()) {
+    // A client disconnect can fail the terminal write after the response has started. Leave any
+    // existing span error intact, and retain failures with an unrelated cause or another subtype.
+    if (!future.isSuccess() && !isClosedChannelClientAbort(future.cause())) {
       DECORATE.onError(span, future.cause());
     }
     finishSpan(serverContext, storedContext, span, channel);
+  }
+
+  private static boolean isClosedChannelClientAbort(final Throwable failure) {
+    // StacklessClosedChannelException is package-private and absent from older Netty versions,
+    // so match it by class name.
+    return failure != null
+        && (failure.getClass() == ClosedChannelException.class
+            || "io.netty.channel.StacklessClosedChannelException"
+                .equals(failure.getClass().getName()))
+        && (failure.getCause() == null || isNettyNativeClientAbort(failure.getCause()));
   }
 
   private static void finishSpan(

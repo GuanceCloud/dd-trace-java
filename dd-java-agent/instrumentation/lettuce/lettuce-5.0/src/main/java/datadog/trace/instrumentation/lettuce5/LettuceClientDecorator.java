@@ -1,5 +1,7 @@
 package datadog.trace.instrumentation.lettuce5;
 
+import static datadog.trace.api.KnownTags.DB_REDIS_DBINDEX;
+
 import datadog.trace.api.Config;
 import datadog.trace.api.naming.SpanNaming;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
@@ -71,7 +73,7 @@ public class LettuceClientDecorator extends DBTypeProcessingDatabaseClientDecora
     if (connection != null) {
       setPeerPort(span, connection.getPort());
 
-      span.setTag("db.redis.dbIndex", connection.getDatabase());
+      span.setTag(DB_REDIS_DBINDEX, connection.getDatabase());
     }
     super.onConnection(span, connection);
   }
@@ -89,8 +91,7 @@ public class LettuceClientDecorator extends DBTypeProcessingDatabaseClientDecora
       return span;
     }
 
-    if (!connectionInfo.isCapturePeerAddress()
-        || Config.get().isPeerHostnameFromConfigEnabled()) {
+    if (!connectionInfo.isCapturePeerAddress() || Config.get().isPeerHostnameFromConfigEnabled()) {
       onConnection(span, connectionInfo.getRedisURI());
     }
     if (connectionInfo.isCapturePeerAddress() && Config.get().isPeerHostnameFromConfigEnabled()) {

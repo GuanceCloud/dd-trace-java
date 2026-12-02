@@ -11,7 +11,7 @@ public final class PulsarRequest extends BasePulsarRequest {
     super(destination, urlData);
     this.message = message;
   }
-  
+
 
   public static PulsarRequest create(Message<?> message) {
     return new PulsarRequest(message, message.getTopicName(), null);

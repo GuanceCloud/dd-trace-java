@@ -58,8 +58,9 @@ public enum Prioritization {
     return overflowResult;
   }
 
-  private static <T extends CoreSpan<T>> PrioritizationStrategy.PublishResult offerOrLogSpanSamplingOverflow(
-      Queue<Object> queue, T root, int priority, List<T> trace) {
+  private static <T extends CoreSpan<T>>
+      PrioritizationStrategy.PublishResult offerOrLogSpanSamplingOverflow(
+          Queue<Object> queue, T root, int priority, List<T> trace) {
     if (queue.offer(trace)) {
       return PrioritizationStrategy.PublishResult.ENQUEUED_FOR_SINGLE_SPAN_SAMPLING;
     }
@@ -181,12 +182,7 @@ public enum Prioritization {
     public <T extends CoreSpan<T>> PublishResult publish(T root, int priority, List<T> trace) {
       if (root.isForceKeep()) {
         return offerOrLogOverflow(
-            "primary",
-            primary,
-            root,
-            priority,
-            trace,
-            PublishResult.DROPPED_BUFFER_OVERFLOW);
+            "primary", primary, root, priority, trace, PublishResult.DROPPED_BUFFER_OVERFLOW);
       }
       switch (priority) {
         case SAMPLER_DROP:
@@ -207,12 +203,7 @@ public enum Prioritization {
               PublishResult.DROPPED_BUFFER_OVERFLOW_SAMPLED_OUT);
         default:
           return offerOrLogOverflow(
-              "primary",
-              primary,
-              root,
-              priority,
-              trace,
-              PublishResult.DROPPED_BUFFER_OVERFLOW);
+              "primary", primary, root, priority, trace, PublishResult.DROPPED_BUFFER_OVERFLOW);
       }
     }
   }

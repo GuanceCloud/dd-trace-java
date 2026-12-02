@@ -1,5 +1,6 @@
 package datadog.trace.instrumentation.servlet2;
 
+import static datadog.trace.api.KnownTags.USER_PRINCIPAL;
 import static datadog.trace.bootstrap.instrumentation.api.Java8BytecodeBridge.spanFromContext;
 import static datadog.trace.bootstrap.instrumentation.decorator.HttpServerDecorator.DD_CONTEXT_ATTRIBUTE;
 import static datadog.trace.instrumentation.servlet2.Servlet2Decorator.DECORATE;
@@ -9,7 +10,6 @@ import datadog.context.ContextScope;
 import datadog.trace.api.ClassloaderConfigurationOverrides;
 import datadog.trace.api.Config;
 import datadog.trace.api.CorrelationIdentifier;
-import datadog.trace.api.DDTags;
 import datadog.trace.api.GlobalTracer;
 import datadog.trace.api.gateway.Flow;
 import datadog.trace.bootstrap.InstrumentationContext;
@@ -39,7 +39,7 @@ public class Servlet2Advice {
     }
 
     final HttpServletRequest httpServletRequest = (HttpServletRequest) request;
-    Object spanAttr = request.getAttribute(DD_CONTEXT_ATTRIBUTE);
+    Object contextAttr = request.getAttribute(DD_CONTEXT_ATTRIBUTE);
     HttpServletResponse httpServletResponse = (HttpServletResponse) response;
     httpServletResponse.setHeader("ext_trace_id", GlobalTracer.get().getTraceId());
 
@@ -74,13 +74,15 @@ public class Servlet2Advice {
       }
     }
 
-    final boolean hasServletTrace = spanAttr instanceof AgentSpan;
-    if (hasServletTrace) {
-      final AgentSpan span = (AgentSpan) spanAttr;
-      ClassloaderConfigurationOverrides.maybeEnrichSpan(span);
-      // Tracing might already be applied by the FilterChain or a parent request (forward/include).
-      span.setTag("request_header", requestHeader.toString());
-      return false;
+    if (contextAttr instanceof Context) {
+      final AgentSpan span = spanFromContext((Context) contextAttr);
+      if (span != null) {
+        ClassloaderConfigurationOverrides.maybeEnrichSpan(span);
+        // Tracing might already be applied by the FilterChain or a parent request
+        // (forward/include).
+        span.setTag("request_header", requestHeader.toString());
+        return false;
+      }
     }
 
     if (response instanceof HttpServletResponse) {
@@ -122,13 +124,17 @@ public class Servlet2Advice {
       @Advice.Local("contextScope") final ContextScope scope,
       @Advice.Thrown final Throwable throwable) {
     // Set user.principal regardless of who created this span.
-    final Object spanAttr = request.getAttribute(DD_CONTEXT_ATTRIBUTE);
+    final Object contextAttr = request.getAttribute(DD_CONTEXT_ATTRIBUTE);
     if (Config.get().isServletPrincipalEnabled()
-        && spanAttr instanceof AgentSpan
+        && contextAttr instanceof Context
         && request instanceof HttpServletRequest) {
-      final Principal principal = ((HttpServletRequest) request).getUserPrincipal();
-      if (principal != null) {
-        ((AgentSpan) spanAttr).setTag(DDTags.USER_NAME, principal.getName());
+      final Context context = (Context) contextAttr;
+      final AgentSpan span = spanFromContext(context);
+      if (span != null) {
+        final Principal principal = ((HttpServletRequest) request).getUserPrincipal();
+        if (principal != null) {
+          span.setTag(USER_PRINCIPAL, principal.getName());
+        }
       }
     }
 
@@ -153,7 +159,7 @@ public class Servlet2Advice {
       }
       DECORATE.onError(span, throwable);
     }
-    DECORATE.beforeFinish(span);
+    DECORATE.beforeFinish(scope.context());
 
     scope.close();
     span.finish();

@@ -40,12 +40,7 @@ class ServiceMappingFileConfigTest {
 
     assertEquals(
         mapOf(
-            "shared",
-            "inline-value",
-            "file-only",
-            "file-service",
-            "inline-only",
-            "inline-service"),
+            "shared", "inline-value", "file-only", "file-service", "inline-only", "inline-service"),
         Config.get().getServiceMapping());
   }
 
