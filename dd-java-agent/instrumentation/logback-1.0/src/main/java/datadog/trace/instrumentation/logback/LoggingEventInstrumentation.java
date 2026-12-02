@@ -2,6 +2,7 @@ package datadog.trace.instrumentation.logback;
 
 import static datadog.trace.agent.tooling.bytebuddy.matcher.HierarchyMatchers.implementsInterface;
 import static datadog.trace.agent.tooling.bytebuddy.matcher.NameMatchers.named;
+import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activeSpan;
 import static java.util.Collections.singletonMap;
 import static net.bytebuddy.matcher.ElementMatchers.isMethod;
 import static net.bytebuddy.matcher.ElementMatchers.takesArguments;
@@ -15,6 +16,7 @@ import datadog.trace.api.CorrelationIdentifier;
 import datadog.trace.api.DDSpanId;
 import datadog.trace.api.DDTraceId;
 import datadog.trace.bootstrap.InstrumentationContext;
+import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpanContext;
 import datadog.trace.bootstrap.instrumentation.api.AgentTracer;
 import datadog.trace.bootstrap.instrumentation.api.Tags;
@@ -28,9 +30,23 @@ import net.bytebuddy.matcher.ElementMatcher;
 
 @AutoService(InstrumenterModule.class)
 public class LoggingEventInstrumentation extends InstrumenterModule.Tracing
-    implements Instrumenter.ForTypeHierarchy, Instrumenter.HasMethodAdvice {
+    implements Instrumenter.CanShortcutTypeMatching,
+        Instrumenter.ForBootstrap,
+        Instrumenter.HasMethodAdvice {
   public LoggingEventInstrumentation() {
     super("logback");
+  }
+
+  @Override
+  public String[] knownMatchingTypes() {
+    return new String[] {
+      "ch.qos.logback.classic.spi.LoggingEvent", "ch.qos.logback.classic.spi.LoggingEventVO"
+    };
+  }
+
+  @Override
+  public boolean onlyMatchKnownTypes() {
+    return false;
   }
 
   @Override
@@ -77,6 +93,13 @@ public class LoggingEventInstrumentation extends InstrumenterModule.Tracing
 
       Map<String, String> correlationValues = new HashMap<>(8);
 
+      if (context == null) {
+        AgentSpan span = activeSpan();
+        if (span != null) {
+          context = span.spanContext();
+        }
+      }
+
       if (context != null) {
         DDTraceId traceId = context.getTraceId();
         String traceIdValue =
@@ -86,6 +109,14 @@ public class LoggingEventInstrumentation extends InstrumenterModule.Tracing
         correlationValues.put(CorrelationIdentifier.getTraceIdKey(), traceIdValue);
         correlationValues.put(
             CorrelationIdentifier.getSpanIdKey(), DDSpanId.toString(context.getSpanId()));
+        if (mdc != null
+            && ("0".equals(mdc.get(CorrelationIdentifier.getTraceIdKey()))
+                || "0".equals(mdc.get(CorrelationIdentifier.getSpanIdKey())))) {
+          // Replace both IDs together without changing the application's MDC snapshot.
+          mdc = new HashMap<>(mdc);
+          mdc.remove(CorrelationIdentifier.getTraceIdKey());
+          mdc.remove(CorrelationIdentifier.getSpanIdKey());
+        }
       }
 
       String serviceName = Config.get().getServiceName();

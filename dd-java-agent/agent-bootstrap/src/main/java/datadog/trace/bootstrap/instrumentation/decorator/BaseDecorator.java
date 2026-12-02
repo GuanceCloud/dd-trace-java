@@ -14,6 +14,7 @@ import datadog.trace.api.cache.QualifiedClassNameCache;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import datadog.trace.bootstrap.instrumentation.api.ErrorPriorities;
 import datadog.trace.bootstrap.instrumentation.api.SpanPrototype;
+import datadog.trace.bootstrap.instrumentation.api.Tags;
 import java.lang.reflect.Method;
 import java.net.Inet4Address;
 import java.net.Inet6Address;
@@ -56,6 +57,7 @@ public abstract class BaseDecorator {
   // Deliberately not volatile: reading a stale null and rebuilding is safe. SpanPrototype is
   // frozen, so a benign race produces two equivalent prototypes and either is fine.
   private SpanPrototype cachedSpanPrototype = null;
+  protected final CharSequence version;
 
   protected BaseDecorator() {
     final Config config = Config.get();
@@ -65,6 +67,7 @@ public abstract class BaseDecorator {
         instrumentationNames.length > 0
             && config.isTraceAnalyticsIntegrationEnabled(
                 traceAnalyticsDefault(), instrumentationNames);
+    version = config.getVersion();
 
     this.traceAnalyticsSampleRate =
         (double) config.getInstrumentationAnalyticsSampleRate(instrumentationNames);
@@ -136,6 +139,10 @@ public abstract class BaseDecorator {
     // --
     // matching the unconditional setTag/setSpanType calls this replaced.
     span.applyOverwriting(spanPrototype());
+
+    if (version != null && version.length() > 0) {
+      span.setTag(Tags.DD_VERSION, version);
+    }
 
     // null handled by setMetric
     span.setMetric(traceAnalyticsEntry);

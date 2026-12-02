@@ -42,6 +42,10 @@ public final class InstrumentationPoints {
     DECORATE.afterStart(span);
     DECORATE.onConnection(span, redisURI);
     DECORATE.onCommand(span, command);
+    if (command.getArgs() != null) {
+      String args = command.getArgs().toString();
+      DECORATE.setArgs(span, args);
+    }
     return activateSpan(span);
   }
 

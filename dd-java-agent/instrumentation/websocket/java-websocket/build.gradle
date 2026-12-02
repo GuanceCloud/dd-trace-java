@@ -1,0 +1,17 @@
+plugins {
+  id 'dd-trace-java.module.instrumentation'
+}
+
+muzzle {
+  pass {
+    name = "Java-WebSocket"
+    group = "org.java-websocket"
+    versions = "[1.0,)"
+  }
+}
+
+
+dependencies {
+  testImplementation group: 'org.java-websocket', name: 'Java-WebSocket', version: '1.5.3'
+  compileOnly group: 'org.java-websocket', name: 'Java-WebSocket', version: '1.5.3'
+}

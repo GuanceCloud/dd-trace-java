@@ -1,0 +1,16 @@
+plugins {
+  id 'dd-trace-java.module.instrumentation'
+}
+
+muzzle {
+  pass {
+    group = "org.graalvm.js"
+    module = "js-scriptengine"
+    versions = "[21.1.0,)"
+    assertInverse = true
+  }
+}
+
+dependencies {
+  compileOnly group: 'org.graalvm.js', name: 'js-scriptengine', version: '21.1.0'
+}

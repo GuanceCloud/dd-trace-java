@@ -155,6 +155,7 @@ import static datadog.trace.api.config.TracerConfig.TRACE_AGENT_PORT;
 import static datadog.trace.api.config.TracerConfig.TRACE_AGENT_URL;
 import static datadog.trace.api.config.TracerConfig.TRACE_BAGGAGE_MAX_BYTES;
 import static datadog.trace.api.config.TracerConfig.TRACE_BAGGAGE_MAX_ITEMS;
+import static datadog.trace.api.config.TracerConfig.TRACE_BUFFER_SIZE;
 import static datadog.trace.api.config.TracerConfig.TRACE_CLOUD_REQUEST_PAYLOAD_TAGGING;
 import static datadog.trace.api.config.TracerConfig.TRACE_CLOUD_RESPONSE_PAYLOAD_TAGGING;
 import static datadog.trace.api.config.TracerConfig.TRACE_EXPERIMENTAL_FEATURES_ENABLED;
@@ -412,6 +413,7 @@ class ConfigTest {
     prop.setProperty(TRACE_SAMPLING_OPERATION_RULES, "b:1");
     prop.setProperty(TRACE_SAMPLE_RATE, ".5");
     prop.setProperty(TRACE_RATE_LIMIT, "200");
+    prop.setProperty(TRACE_BUFFER_SIZE, "2048");
     prop.setProperty(TRACE_LONG_RUNNING_ENABLED, "true");
     prop.setProperty(TRACE_LONG_RUNNING_FLUSH_INTERVAL, "250");
 
@@ -551,6 +553,7 @@ class ConfigTest {
     assertEquals(singletonMap("b", "1"), config.getTraceSamplingOperationRules());
     assertEquals(0.5, config.getTraceSampleRate());
     assertEquals(200, config.getTraceRateLimit());
+    assertEquals(2048, config.getTraceBufferSize());
     assertTrue(config.isLongRunningTraceEnabled());
     assertEquals(250, config.getLongRunningTraceFlushInterval());
 
@@ -755,7 +758,8 @@ class ConfigTest {
     System.setProperty(DD_METRICS_OTEL_ENABLED_PROP, "true");
     System.setProperty(
         OTEL_RESOURCE_ATTRIBUTES_PROP,
-        "service.name=my=app,service.version=1.0.0,deployment.environment.name=production, message=blahblah");
+        "service.name=my=app,service.version=1.0.0,deployment.environment.name=production,"
+            + " message=blahblah");
     System.setProperty("otel.log.level", "warning");
 
     Config config = newConfig();
@@ -768,7 +772,8 @@ class ConfigTest {
     System.setProperty(DD_TRACE_OTEL_ENABLED_PROP, "true");
     System.setProperty(
         OTEL_RESOURCE_ATTRIBUTES_PROP,
-        "service.name=my=app,service.version=1.0.0,deployment.environment=production, message=blahblah");
+        "service.name=my=app,service.version=1.0.0,deployment.environment=production,"
+            + " message=blahblah");
     System.setProperty("otel.log.level", "warning");
 
     Config config = newConfig();
@@ -781,7 +786,8 @@ class ConfigTest {
     setEnv(DD_METRICS_OTEL_ENABLED_ENV, "true");
     setEnv(
         OTEL_RESOURCE_ATTRIBUTES_ENV,
-        "service.name=my=app,service.version=1.0.0,deployment.environment=production, message=blahblah");
+        "service.name=my=app,service.version=1.0.0,deployment.environment=production,"
+            + " message=blahblah");
     setEnv("OTEL_LOG_LEVEL", "error");
 
     Config config = newConfig();
@@ -794,7 +800,8 @@ class ConfigTest {
     setEnv(DD_TRACE_OTEL_ENABLED_ENV, "true");
     setEnv(
         OTEL_RESOURCE_ATTRIBUTES_ENV,
-        "service.name=my=app,service.version=1.0.0,deployment.environment=production, message=blahblah");
+        "service.name=my=app,service.version=1.0.0,deployment.environment=production,"
+            + " message=blahblah");
     setEnv("OTEL_LOG_LEVEL", "error");
 
     Config config = newConfig();
@@ -1082,15 +1089,24 @@ class ConfigTest {
   }
 
   @TableTest({
-    "scenario                                    | exporter | metricsEnabled | metricsExporter | override | expected",
-    "metrics defaults to otlp                    | otlp     | true           |                 |          | true    ",
-    "otlp traces and metrics                     | otlp     | true           | otlp            |          | true    ",
-    "metrics exporter explicitly disabled        | otlp     | true           | none            |          | false   ",
-    "metrics feature flag off overrides exporter | otlp     | false          | otlp            |          | false   ",
-    "no trace export, default metrics exporter   | none     | true           |                 |          | false   ",
-    "no trace export, otlp metrics exporter      | none     | true           | otlp            |          | false   ",
-    "explicit override wins (enabled)            | none     | false          | none            | true     | true    ",
-    "explicit override wins (disabled)           | otlp     | true           | otlp            | false    | false   "
+    "scenario                                    | exporter | metricsEnabled | metricsExporter |"
+        + " override | expected",
+    "metrics defaults to otlp                    | otlp     | true           |                 |   "
+        + "       | true    ",
+    "otlp traces and metrics                     | otlp     | true           | otlp            |   "
+        + "       | true    ",
+    "metrics exporter explicitly disabled        | otlp     | true           | none            |   "
+        + "       | false   ",
+    "metrics feature flag off overrides exporter | otlp     | false          | otlp            |   "
+        + "       | false   ",
+    "no trace export, default metrics exporter   | none     | true           |                 |   "
+        + "       | false   ",
+    "no trace export, otlp metrics exporter      | none     | true           | otlp            |   "
+        + "       | false   ",
+    "explicit override wins (enabled)            | none     | false          | none            |"
+        + " true     | true    ",
+    "explicit override wins (disabled)           | otlp     | true           | otlp            |"
+        + " false    | false   "
   })
   void tracesSpanMetricsTriStateDefault(
       String exporter,
@@ -1268,6 +1284,7 @@ class ConfigTest {
     System.setProperty(PREFIX + TRACE_SAMPLING_OPERATION_RULES, "b:1");
     System.setProperty(PREFIX + TRACE_SAMPLE_RATE, ".5");
     System.setProperty(PREFIX + TRACE_RATE_LIMIT, "200");
+    System.setProperty(PREFIX + TRACE_BUFFER_SIZE, "2048");
     System.setProperty(PREFIX + TRACE_LONG_RUNNING_ENABLED, "true");
     System.setProperty(PREFIX + TRACE_LONG_RUNNING_FLUSH_INTERVAL, "333");
 
@@ -1420,6 +1437,7 @@ class ConfigTest {
     assertEquals(singletonMap("b", "1"), config.getTraceSamplingOperationRules());
     assertEquals(0.5, config.getTraceSampleRate());
     assertEquals(200, config.getTraceRateLimit());
+    assertEquals(2048, config.getTraceBufferSize());
     assertTrue(config.isLongRunningTraceEnabled());
     assertEquals(333, config.getLongRunningTraceFlushInterval());
     assertEquals(200, config.getTraceRateLimit());
@@ -1722,28 +1740,45 @@ class ConfigTest {
 
   // spotless:off
   @TableTest({
-    "scenario                                    | overridePort | overrideLegacyPort | overridePortEnvVar | overrideLegacyPortEnvVar | expectedPort",
-    "port and legacy port                        | true         | true               | false              | false                    | 123",
-    "port                                        | true         | false              | false              | false                    | 123",
-    "legacy port                                 | false        | true               | false              | false                    | 456",
-    "nothing                                     | false        | false              | false              | false                    | 8126",
-    "port, legacy port and port env              | true         | true               | true               | false                    | 123",
-    "port and port env                           | true         | false              | true               | false                    | 123",
+    "scenario                                    | overridePort | overrideLegacyPort |"
+        + " overridePortEnvVar | overrideLegacyPortEnvVar | expectedPort",
+    "port and legacy port                        | true         | true               | false       "
+        + "       | false                    | 123",
+    "port                                        | true         | false              | false       "
+        + "       | false                    | 123",
+    "legacy port                                 | false        | true               | false       "
+        + "       | false                    | 456",
+    "nothing                                     | false        | false              | false       "
+        + "       | false                    | 8126",
+    "port, legacy port and port env              | true         | true               | true        "
+        + "       | false                    | 123",
+    "port and port env                           | true         | false              | true        "
+        + "       | false                    | 123",
     // legacy port gets picked up instead.
-    "legacy port and port env                    | false        | true               | true               | false                    | 456",
+    "legacy port and port env                    | false        | true               | true        "
+        + "       | false                    | 456",
     // env var gets picked up instead.
-    "port env                                    | false        | false              | true               | false                    | 777",
-    "port, legacy port and legacy env            | true         | true               | false              | true                     | 123",
-    "port and legacy env                         | true         | false              | false              | true                     | 123",
-    "legacy port and legacy env                  | false        | true               | false              | true                     | 456",
+    "port env                                    | false        | false              | true        "
+        + "       | false                    | 777",
+    "port, legacy port and legacy env            | true         | true               | false       "
+        + "       | true                     | 123",
+    "port and legacy env                         | true         | false              | false       "
+        + "       | true                     | 123",
+    "legacy port and legacy env                  | false        | true               | false       "
+        + "       | true                     | 456",
     // legacy env var gets picked up instead.
-    "legacy env                                  | false        | false              | false              | true                     | 888",
-    "port, legacy port, port env and legacy env  | true         | true               | true               | true                     | 123",
-    "port, port env and legacy env               | true         | false              | true               | true                     | 123",
+    "legacy env                                  | false        | false              | false       "
+        + "       | true                     | 888",
+    "port, legacy port, port env and legacy env  | true         | true               | true        "
+        + "       | true                     | 123",
+    "port, port env and legacy env               | true         | false              | true        "
+        + "       | true                     | 123",
     // legacy port gets picked up instead.
-    "legacy port, port env and legacy env        | false        | true               | true               | true                     | 456",
+    "legacy port, port env and legacy env        | false        | true               | true        "
+        + "       | true                     | 456",
     // env var gets picked up instead.
-    "port env and legacy env                     | false        | false              | true               | true                     | 777"
+    "port env and legacy env                     | false        | false              | true        "
+        + "       | true                     | 777"
   })
   // spotless:on
   void sysPropsAndEnvVarsOverridesForTraceAgentPortAndAgentPortLegacyAsExpected(
@@ -1982,7 +2017,17 @@ class ConfigTest {
         arguments("a:b,c,d", mapOf()),
         arguments("a:b,c,d,k:v", mapOf()),
         arguments("key1 :value1  \t key2:  value2", mapOf("key1", "value1", "key2", "value2")),
-        arguments("dyno:web.1 dynotype:web buildpackversion:dev appname:******", mapOf("dyno", "web.1", "dynotype", "web", "buildpackversion", "dev", "appname", "******")),
+        arguments(
+            "dyno:web.1 dynotype:web buildpackversion:dev appname:******",
+            mapOf(
+                "dyno",
+                "web.1",
+                "dynotype",
+                "web",
+                "buildpackversion",
+                "dev",
+                "appname",
+                "******")),
         arguments("is:val:id", mapOf("is", "val:id")),
         arguments("a:b,is:val:id,x:y", mapOf("a", "b", "is", "val:id", "x", "y")),
         arguments("a:b:c:d", mapOf("a", "b:c:d")),
@@ -2045,11 +2090,29 @@ class ConfigTest {
         arguments("key=1!:va|ue_1,", mapOf("key=1!", "va|ue_1")),
         arguments("key=1!:va|ue_1 ", mapOf("key=1!", "va|ue_1")),
         arguments(" kEy1 :vaLue1 ,\t keY2:  valUe2", mapOf("key1", "vaLue1", "key2", "valUe2")),
-        arguments("a:b,c,D", mapOf("a", "b", "c", "http.request.headers.c", "d", "http.request.headers.d")),
-        arguments("a:b,C,d,k:v", mapOf("a", "b", "c", "http.request.headers.c", "d", "http.request.headers.d", "k", "v")),
-        arguments("a b c:d ", mapOf("a", "http.request.headers.a", "b", "http.request.headers.b", "c", "d")),
-        arguments("dyno:web.1 dynotype:web buildpackversion:dev appname:n*****", mapOf("dyno", "web.1", "dynotype", "web", "buildpackversion", "dev", "appname", "n*****")),
-        arguments("A.1,B.1", mapOf("a.1", "http.request.headers.a_1", "b.1", "http.request.headers.b_1")),
+        arguments(
+            "a:b,c,D",
+            mapOf("a", "b", "c", "http.request.headers.c", "d", "http.request.headers.d")),
+        arguments(
+            "a:b,C,d,k:v",
+            mapOf(
+                "a", "b", "c", "http.request.headers.c", "d", "http.request.headers.d", "k", "v")),
+        arguments(
+            "a b c:d ",
+            mapOf("a", "http.request.headers.a", "b", "http.request.headers.b", "c", "d")),
+        arguments(
+            "dyno:web.1 dynotype:web buildpackversion:dev appname:n*****",
+            mapOf(
+                "dyno",
+                "web.1",
+                "dynotype",
+                "web",
+                "buildpackversion",
+                "dev",
+                "appname",
+                "n*****")),
+        arguments(
+            "A.1,B.1", mapOf("a.1", "http.request.headers.a_1", "b.1", "http.request.headers.b_1")),
         arguments("is:val:id", mapOf("is", "val:id")),
         arguments("a:b,is:val:id,x:y", mapOf("a", "b", "is", "val:id", "x", "y")),
         arguments("a:b:c:d", mapOf("a", "b:c:d")),
@@ -2958,17 +3021,39 @@ class ConfigTest {
   }
 
   @TableTest({
-    "scenario                                             | host      | socket    | port | legacyPort | propertyHost | propertySocket | propertyPort | configuredUsingDefault | childConfiguredUsingDefault",
-    "'nothing configured'                                 |           |           |      |            |              |                |              | true                   | true                       ",
-    "'host=example'                                       | 'example' |           |      |            |              |                |              | false                  | false                      ",
-    "'socket=example'                                     |           | 'example' |      |            |              |                |              | false                  | false                      ",
-    "'port=1'                                             |           |           | '1'  |            |              |                |              | false                  | false                      ",
-    "'legacyPort=1'                                       |           |           |      | '1'        |              |                |              | false                  | false                      ",
-    "'host=example, socket=example'                       | 'example' | 'example' |      |            |              |                |              | false                  | false                      ",
-    "'propertyHost=example'                               |           |           |      |            | 'example'    |                |              | true                   | false                      ",
-    "'propertySocket=example'                             |           |           |      |            |              | 'example'      |              | true                   | false                      ",
-    "'propertyPort=1'                                     |           |           |      |            |              |                | '1'          | true                   | false                      ",
-    "'host=example, socket=example, propertyHost=example' | 'example' | 'example' |      |            | 'example'    |                |              | false                  | false                      "
+    "scenario                                             | host      | socket    | port |"
+        + " legacyPort | propertyHost | propertySocket | propertyPort | configuredUsingDefault |"
+        + " childConfiguredUsingDefault",
+    "'nothing configured'                                 |           |           |      |         "
+        + "   |              |                |              | true                   | true       "
+        + "                ",
+    "'host=example'                                       | 'example' |           |      |         "
+        + "   |              |                |              | false                  | false      "
+        + "                ",
+    "'socket=example'                                     |           | 'example' |      |         "
+        + "   |              |                |              | false                  | false      "
+        + "                ",
+    "'port=1'                                             |           |           | '1'  |         "
+        + "   |              |                |              | false                  | false      "
+        + "                ",
+    "'legacyPort=1'                                       |           |           |      | '1'     "
+        + "   |              |                |              | false                  | false      "
+        + "                ",
+    "'host=example, socket=example'                       | 'example' | 'example' |      |         "
+        + "   |              |                |              | false                  | false      "
+        + "                ",
+    "'propertyHost=example'                               |           |           |      |         "
+        + "   | 'example'    |                |              | true                   | false      "
+        + "                ",
+    "'propertySocket=example'                             |           |           |      |         "
+        + "   |              | 'example'      |              | true                   | false      "
+        + "                ",
+    "'propertyPort=1'                                     |           |           |      |         "
+        + "   |              |                | '1'          | true                   | false      "
+        + "                ",
+    "'host=example, socket=example, propertyHost=example' | 'example' | 'example' |      |         "
+        + "   | 'example'    |                |              | false                  | false      "
+        + "                "
   })
   @MethodSource("detectIfAgentIsConfiguredUsingDefaultValuesArguments")
   void detectIfAgentIsConfiguredUsingDefaultValues(
@@ -3143,19 +3228,44 @@ class ConfigTest {
   }
 
   @TableTest({
-    "scenario                              | configuredUrl                     | expectedUrl                       | expectedHost | expectedPort | expectedUnixDomainSocket",
-    "'url not set'                         |                                   | 'http://localhost:8126'           | 'localhost'  | 8126         |                         ",
-    "'url=empty'                           | ''                                | 'http://localhost:8126'           | 'localhost'  | 8126         |                         ",
-    "'url=http://localhost:1234'           | 'http://localhost:1234'           | 'http://localhost:1234'           | 'localhost'  | 1234         |                         ",
-    "'url=http://somehost'                 | 'http://somehost'                 | 'http://somehost:8126'            | 'somehost'   | 8126         |                         ",
-    "'url=http://somehost:80'              | 'http://somehost:80'              | 'http://somehost:80'              | 'somehost'   | 80           |                         ",
-    "'url=https://somehost:8143'           | 'https://somehost:8143'           | 'https://somehost:8143'           | 'somehost'   | 8143         |                         ",
-    "'url=unix:///another/socket/path'     | 'unix:///another/socket/path'     | 'unix:///another/socket/path'     | 'localhost'  | 8126         | '/another/socket/path'  ",
-    "'url=unix:///another%2Fsocket%2Fpath' | 'unix:///another%2Fsocket%2Fpath' | 'unix:///another%2Fsocket%2Fpath' | 'localhost'  | 8126         | '/another/socket/path'  ",
-    "'url=http:'                           | 'http:'                           | 'http://localhost:8126'           | 'localhost'  | 8126         |                         ",
-    "'url=unix:'                           | 'unix:'                           | 'http://localhost:8126'           | 'localhost'  | 8126         |                         ",
-    "'url=1234'                            | '1234'                            | 'http://localhost:8126'           | 'localhost'  | 8126         |                         ",
-    "'url=:1234'                           | ':1234'                           | 'http://localhost:8126'           | 'localhost'  | 8126         |                         "
+    "scenario                              | configuredUrl                     | expectedUrl       "
+        + "                | expectedHost | expectedPort | expectedUnixDomainSocket",
+    "'url not set'                         |                                   |"
+        + " 'http://localhost:8126'           | 'localhost'  | 8126         |                      "
+        + "   ",
+    "'url=empty'                           | ''                                |"
+        + " 'http://localhost:8126'           | 'localhost'  | 8126         |                      "
+        + "   ",
+    "'url=http://localhost:1234'           | 'http://localhost:1234'           |"
+        + " 'http://localhost:1234'           | 'localhost'  | 1234         |                      "
+        + "   ",
+    "'url=http://somehost'                 | 'http://somehost'                 |"
+        + " 'http://somehost:8126'            | 'somehost'   | 8126         |                      "
+        + "   ",
+    "'url=http://somehost:80'              | 'http://somehost:80'              |"
+        + " 'http://somehost:80'              | 'somehost'   | 80           |                      "
+        + "   ",
+    "'url=https://somehost:8143'           | 'https://somehost:8143'           |"
+        + " 'https://somehost:8143'           | 'somehost'   | 8143         |                      "
+        + "   ",
+    "'url=unix:///another/socket/path'     | 'unix:///another/socket/path'     |"
+        + " 'unix:///another/socket/path'     | 'localhost'  | 8126         |"
+        + " '/another/socket/path'  ",
+    "'url=unix:///another%2Fsocket%2Fpath' | 'unix:///another%2Fsocket%2Fpath' |"
+        + " 'unix:///another%2Fsocket%2Fpath' | 'localhost'  | 8126         |"
+        + " '/another/socket/path'  ",
+    "'url=http:'                           | 'http:'                           |"
+        + " 'http://localhost:8126'           | 'localhost'  | 8126         |                      "
+        + "   ",
+    "'url=unix:'                           | 'unix:'                           |"
+        + " 'http://localhost:8126'           | 'localhost'  | 8126         |                      "
+        + "   ",
+    "'url=1234'                            | '1234'                            |"
+        + " 'http://localhost:8126'           | 'localhost'  | 8126         |                      "
+        + "   ",
+    "'url=:1234'                           | ':1234'                           |"
+        + " 'http://localhost:8126'           | 'localhost'  | 8126         |                      "
+        + "   "
   })
   void traceAgentUrlOverridesDefaultHostAndPortOrUnixDomain(
       String configuredUrl,
@@ -3179,19 +3289,44 @@ class ConfigTest {
   }
 
   @TableTest({
-    "scenario                              | configuredUrl                     | expectedUrl                       | expectedHost | expectedPort | expectedUnixDomainSocket",
-    "'url not set'                         |                                   | 'http://test-host:8888'           | 'test-host'  | 8888         | '/path/to/socket'       ",
-    "'url=empty'                           | ''                                | 'http://test-host:8888'           | 'test-host'  | 8888         | '/path/to/socket'       ",
-    "'url=http://localhost:1234'           | 'http://localhost:1234'           | 'http://localhost:1234'           | 'localhost'  | 1234         | '/path/to/socket'       ",
-    "'url=http://somehost'                 | 'http://somehost'                 | 'http://somehost:8888'            | 'somehost'   | 8888         | '/path/to/socket'       ",
-    "'url=http://somehost:80'              | 'http://somehost:80'              | 'http://somehost:80'              | 'somehost'   | 80           | '/path/to/socket'       ",
-    "'url=https://somehost:8143'           | 'https://somehost:8143'           | 'https://somehost:8143'           | 'somehost'   | 8143         | '/path/to/socket'       ",
-    "'url=unix:///another/socket/path'     | 'unix:///another/socket/path'     | 'unix:///another/socket/path'     | 'localhost'  | 8126         | '/another/socket/path'  ",
-    "'url=unix:///another%2Fsocket%2Fpath' | 'unix:///another%2Fsocket%2Fpath' | 'unix:///another%2Fsocket%2Fpath' | 'localhost'  | 8126         | '/another/socket/path'  ",
-    "'url=http:'                           | 'http:'                           | 'http://test-host:8888'           | 'test-host'  | 8888         | '/path/to/socket'       ",
-    "'url=unix:'                           | 'unix:'                           | 'http://test-host:8888'           | 'test-host'  | 8888         | '/path/to/socket'       ",
-    "'url=1234'                            | '1234'                            | 'http://test-host:8888'           | 'test-host'  | 8888         | '/path/to/socket'       ",
-    "'url=:1234'                           | ':1234'                           | 'http://test-host:8888'           | 'test-host'  | 8888         | '/path/to/socket'       "
+    "scenario                              | configuredUrl                     | expectedUrl       "
+        + "                | expectedHost | expectedPort | expectedUnixDomainSocket",
+    "'url not set'                         |                                   |"
+        + " 'http://test-host:8888'           | 'test-host'  | 8888         | '/path/to/socket'    "
+        + "   ",
+    "'url=empty'                           | ''                                |"
+        + " 'http://test-host:8888'           | 'test-host'  | 8888         | '/path/to/socket'    "
+        + "   ",
+    "'url=http://localhost:1234'           | 'http://localhost:1234'           |"
+        + " 'http://localhost:1234'           | 'localhost'  | 1234         | '/path/to/socket'    "
+        + "   ",
+    "'url=http://somehost'                 | 'http://somehost'                 |"
+        + " 'http://somehost:8888'            | 'somehost'   | 8888         | '/path/to/socket'    "
+        + "   ",
+    "'url=http://somehost:80'              | 'http://somehost:80'              |"
+        + " 'http://somehost:80'              | 'somehost'   | 80           | '/path/to/socket'    "
+        + "   ",
+    "'url=https://somehost:8143'           | 'https://somehost:8143'           |"
+        + " 'https://somehost:8143'           | 'somehost'   | 8143         | '/path/to/socket'    "
+        + "   ",
+    "'url=unix:///another/socket/path'     | 'unix:///another/socket/path'     |"
+        + " 'unix:///another/socket/path'     | 'localhost'  | 8126         |"
+        + " '/another/socket/path'  ",
+    "'url=unix:///another%2Fsocket%2Fpath' | 'unix:///another%2Fsocket%2Fpath' |"
+        + " 'unix:///another%2Fsocket%2Fpath' | 'localhost'  | 8126         |"
+        + " '/another/socket/path'  ",
+    "'url=http:'                           | 'http:'                           |"
+        + " 'http://test-host:8888'           | 'test-host'  | 8888         | '/path/to/socket'    "
+        + "   ",
+    "'url=unix:'                           | 'unix:'                           |"
+        + " 'http://test-host:8888'           | 'test-host'  | 8888         | '/path/to/socket'    "
+        + "   ",
+    "'url=1234'                            | '1234'                            |"
+        + " 'http://test-host:8888'           | 'test-host'  | 8888         | '/path/to/socket'    "
+        + "   ",
+    "'url=:1234'                           | ':1234'                           |"
+        + " 'http://test-host:8888'           | 'test-host'  | 8888         | '/path/to/socket'    "
+        + "   "
   })
   void traceAgentUrlOverridesConfiguredHostAndPortOrUnixDomain(
       String configuredUrl,
@@ -3569,21 +3704,40 @@ class ConfigTest {
 
   // spotless:off
   @TableTest({
-    "scenario                      | pse     | psi     | tps      | tpse             | tpsi    | expectedPse | expectedPsi | expectedTpse                     | expectedTpsi",
-    "legacy datadog extract        | DATADOG | B3      |          |                  |         | [DATADOG]   | [B3]        | [DATADOG]                        | [B3SINGLE, B3MULTI]",
-    "legacy b3 extract             | B3      | DATADOG |          |                  |         | [B3]        | [DATADOG]   | [B3SINGLE, B3MULTI]              | [DATADOG]",
-    "style overrides legacy        | B3      | DATADOG | haystack |                  |         | [B3]        | [DATADOG]   | [HAYSTACK]                       | [HAYSTACK]",
-    "extract overrides style       | B3      | DATADOG | haystack | b3single         |         | [B3]        | [DATADOG]   | [B3SINGLE]                       | [HAYSTACK]",
-    "inject overrides style        | B3      | DATADOG | haystack |                  | b3multi | [B3]        | [DATADOG]   | [HAYSTACK]                       | [B3MULTI]",
-    "extract and inject override   | B3      | DATADOG | haystack | b3single         | b3multi | [B3]        | [DATADOG]   | [B3SINGLE]                       | [B3MULTI]",
-    "extract and inject no style   | B3      | DATADOG |          | b3single         | b3multi | [B3]        | [DATADOG]   | [B3SINGLE]                       | [B3MULTI]",
-    "style only                    |         |         | haystack |                  |         | [DATADOG]   | [DATADOG]   | [HAYSTACK]                       | [HAYSTACK]",
-    "style with extract and inject |         |         | haystack | b3single         | b3multi | [DATADOG]   | [DATADOG]   | [B3SINGLE]                       | [B3MULTI]",
-    "extract and inject only       |         |         |          | b3single         | b3multi | [DATADOG]   | [DATADOG]   | [B3SINGLE]                       | [B3MULTI]",
-    "nothing set                   |         |         |          |                  |         | [DATADOG]   | [DATADOG]   | [DATADOG, TRACECONTEXT, BAGGAGE] | [DATADOG, TRACECONTEXT, BAGGAGE]",
-    "nothing set again             |         |         |          |                  |         | [DATADOG]   | [DATADOG]   | [DATADOG, TRACECONTEXT, BAGGAGE] | [DATADOG, TRACECONTEXT, BAGGAGE]",
-    "b3 single header extract      |         |         |          | b3 single header |         | [DATADOG]   | [DATADOG]   | [B3SINGLE]                       | [DATADOG, TRACECONTEXT, BAGGAGE]",
-    "b3 extract                    |         |         |          | b3               |         | [DATADOG]   | [DATADOG]   | [B3MULTI]                        | [DATADOG, TRACECONTEXT, BAGGAGE]"
+    "scenario                      | pse     | psi     | tps      | tpse             | tpsi    |"
+        + " expectedPse | expectedPsi | expectedTpse                     | expectedTpsi",
+    "legacy datadog extract        | DATADOG | B3      |          |                  |         |"
+        + " [DATADOG]   | [B3]        | [DATADOG]                        | [B3SINGLE, B3MULTI]",
+    "legacy b3 extract             | B3      | DATADOG |          |                  |         |"
+        + " [B3]        | [DATADOG]   | [B3SINGLE, B3MULTI]              | [DATADOG]",
+    "style overrides legacy        | B3      | DATADOG | haystack |                  |         |"
+        + " [B3]        | [DATADOG]   | [HAYSTACK]                       | [HAYSTACK]",
+    "extract overrides style       | B3      | DATADOG | haystack | b3single         |         |"
+        + " [B3]        | [DATADOG]   | [B3SINGLE]                       | [HAYSTACK]",
+    "inject overrides style        | B3      | DATADOG | haystack |                  | b3multi |"
+        + " [B3]        | [DATADOG]   | [HAYSTACK]                       | [B3MULTI]",
+    "extract and inject override   | B3      | DATADOG | haystack | b3single         | b3multi |"
+        + " [B3]        | [DATADOG]   | [B3SINGLE]                       | [B3MULTI]",
+    "extract and inject no style   | B3      | DATADOG |          | b3single         | b3multi |"
+        + " [B3]        | [DATADOG]   | [B3SINGLE]                       | [B3MULTI]",
+    "style only                    |         |         | haystack |                  |         |"
+        + " [DATADOG]   | [DATADOG]   | [HAYSTACK]                       | [HAYSTACK]",
+    "style with extract and inject |         |         | haystack | b3single         | b3multi |"
+        + " [DATADOG]   | [DATADOG]   | [B3SINGLE]                       | [B3MULTI]",
+    "extract and inject only       |         |         |          | b3single         | b3multi |"
+        + " [DATADOG]   | [DATADOG]   | [B3SINGLE]                       | [B3MULTI]",
+    "nothing set                   |         |         |          |                  |         |"
+        + " [DATADOG]   | [DATADOG]   | [DATADOG, TRACECONTEXT, BAGGAGE] | [DATADOG, TRACECONTEXT,"
+        + " BAGGAGE]",
+    "nothing set again             |         |         |          |                  |         |"
+        + " [DATADOG]   | [DATADOG]   | [DATADOG, TRACECONTEXT, BAGGAGE] | [DATADOG, TRACECONTEXT,"
+        + " BAGGAGE]",
+    "b3 single header extract      |         |         |          | b3 single header |         |"
+        + " [DATADOG]   | [DATADOG]   | [B3SINGLE]                       | [DATADOG, TRACECONTEXT,"
+        + " BAGGAGE]",
+    "b3 extract                    |         |         |          | b3               |         |"
+        + " [DATADOG]   | [DATADOG]   | [B3MULTI]                        | [DATADOG, TRACECONTEXT,"
+        + " BAGGAGE]"
   })
   // spotless:on
   void checkTracePropagationStyleOverridesFor(
@@ -3765,11 +3919,16 @@ class ConfigTest {
   }
 
   @TableTest({
-    "scenario                   | configuredPartialEnabled | configuredPartialMinSpans | partialMinSpans",
-    "disabled without min spans | false                    |                           | 0              ",
-    "min spans only             |                          | 47                        | 47             ",
-    "enabled with min spans     | true                     | 11                        | 11             ",
-    "disabled with min spans    | false                    | 17                        | 0              "
+    "scenario                   | configuredPartialEnabled | configuredPartialMinSpans |"
+        + " partialMinSpans",
+    "disabled without min spans | false                    |                           | 0         "
+        + "     ",
+    "min spans only             |                          | 47                        | 47        "
+        + "     ",
+    "enabled with min spans     | true                     | 11                        | 11        "
+        + "     ",
+    "disabled with min spans    | false                    | 17                        | 0         "
+        + "     "
   })
   @MethodSource("partialFlushAndMinSpansInteractionArguments")
   void partialFlushAndMinSpansInteraction(
@@ -3850,13 +4009,20 @@ class ConfigTest {
   }
 
   @TableTest({
-    "scenario          | site              | expectedUrl                                                                   ",
-    "datadoghq.com     | datadoghq.com     | https://instrumentation-telemetry-intake.datadoghq.com/api/v2/apmtelemetry    ",
-    "us3.datadoghq.com | us3.datadoghq.com | https://instrumentation-telemetry-intake.us3.datadoghq.com/api/v2/apmtelemetry",
-    "us5.datadoghq.com | us5.datadoghq.com | https://instrumentation-telemetry-intake.us5.datadoghq.com/api/v2/apmtelemetry",
-    "ap1.datadoghq.com | ap1.datadoghq.com | https://instrumentation-telemetry-intake.ap1.datadoghq.com/api/v2/apmtelemetry",
-    "datadoghq.eu      | datadoghq.eu      | https://instrumentation-telemetry-intake.datadoghq.eu/api/v2/apmtelemetry     ",
-    "datad0g.com       | datad0g.com       | https://all-http-intake.logs.datad0g.com/api/v2/apmtelemetry                  "
+    "scenario          | site              | expectedUrl                                           "
+        + "                        ",
+    "datadoghq.com     | datadoghq.com     |"
+        + " https://instrumentation-telemetry-intake.datadoghq.com/api/v2/apmtelemetry    ",
+    "us3.datadoghq.com | us3.datadoghq.com |"
+        + " https://instrumentation-telemetry-intake.us3.datadoghq.com/api/v2/apmtelemetry",
+    "us5.datadoghq.com | us5.datadoghq.com |"
+        + " https://instrumentation-telemetry-intake.us5.datadoghq.com/api/v2/apmtelemetry",
+    "ap1.datadoghq.com | ap1.datadoghq.com |"
+        + " https://instrumentation-telemetry-intake.ap1.datadoghq.com/api/v2/apmtelemetry",
+    "datadoghq.eu      | datadoghq.eu      |"
+        + " https://instrumentation-telemetry-intake.datadoghq.eu/api/v2/apmtelemetry     ",
+    "datad0g.com       | datad0g.com       |"
+        + " https://all-http-intake.logs.datad0g.com/api/v2/apmtelemetry                  "
   })
   void intakeClientUsesCorrectUrlForSite(String site, String expectedUrl) {
     Config config = spy(Config.get());
@@ -3867,13 +4033,20 @@ class ConfigTest {
   }
 
   @TableTest({
-    "scenario               | reqEnv        | respEnv       | expectedReqConfig | expectedRespConfig",
-    "all                    | all           | all           | '[]'              | '[]'              ",
-    "all with invalid       | 'all,invalid' | 'all,invalid' |                   |                   ",
-    "empty                  | ''            | ''            |                   |                   ",
-    "invalid                | invalid       | invalid       |                   |                   ",
-    "json path              | '$.a'         | '$.b'         | \"[$['a']]\"      | \"[$['b']]\"      ",
-    "json path with invalid | '$.a,invalid' | '$.b,invalid' | \"[$['a']]\"      | \"[$['b']]\"      "
+    "scenario               | reqEnv        | respEnv       | expectedReqConfig |"
+        + " expectedRespConfig",
+    "all                    | all           | all           | '[]'              | '[]'             "
+        + " ",
+    "all with invalid       | 'all,invalid' | 'all,invalid' |                   |                  "
+        + " ",
+    "empty                  | ''            | ''            |                   |                  "
+        + " ",
+    "invalid                | invalid       | invalid       |                   |                  "
+        + " ",
+    "json path              | '$.a'         | '$.b'         | \"[$['a']]\"      | \"[$['b']]\"     "
+        + " ",
+    "json path with invalid | '$.a,invalid' | '$.b,invalid' | \"[$['a']]\"      | \"[$['b']]\"     "
+        + " "
   })
   void setCloudPayloadTaggingConfig(
       String reqEnv, String respEnv, String expectedReqConfig, String expectedRespConfig)
@@ -4224,22 +4397,38 @@ class ConfigTest {
 
     // spotless:off
     @TableTest({
-      "scenario                               | names                          | defaultEnabled | expected",
-      "no names, default enabled              | []                             | true           | true",
-      "no names, default disabled             | []                             | false          | false",
-      "invalid, default enabled               | [invalid]                      | true           | true",
-      "invalid, default disabled              | [invalid]                      | false          | false",
-      "test-prop                              | [test-prop]                    | false          | true",
-      "test-env                               | [test-env]                     | false          | true",
-      "disabled-prop                          | [disabled-prop]                | true           | false",
-      "disabled-env                           | [disabled-env]                 | true           | false",
-      "other and test-prop                    | [other, test-prop]             | false          | true",
-      "other and test-env                     | [other, test-env]              | false          | true",
-      "order                                  | [order]                        | false          | true",
-      "test-prop and disabled-prop, disabled  | [test-prop, disabled-prop]     | false          | true",
-      "disabled-env and test-env, disabled    | [disabled-env, test-env]       | false          | true",
-      "test-prop and disabled-prop, enabled   | [test-prop, disabled-prop]     | true           | false",
-      "disabled-env and test-env, enabled     | [disabled-env, test-env]       | true           | false"
+      "scenario                               | names                          | defaultEnabled |"
+          + " expected",
+      "no names, default enabled              | []                             | true           |"
+          + " true",
+      "no names, default disabled             | []                             | false          |"
+          + " false",
+      "invalid, default enabled               | [invalid]                      | true           |"
+          + " true",
+      "invalid, default disabled              | [invalid]                      | false          |"
+          + " false",
+      "test-prop                              | [test-prop]                    | false          |"
+          + " true",
+      "test-env                               | [test-env]                     | false          |"
+          + " true",
+      "disabled-prop                          | [disabled-prop]                | true           |"
+          + " false",
+      "disabled-env                           | [disabled-env]                 | true           |"
+          + " false",
+      "other and test-prop                    | [other, test-prop]             | false          |"
+          + " true",
+      "other and test-env                     | [other, test-env]              | false          |"
+          + " true",
+      "order                                  | [order]                        | false          |"
+          + " true",
+      "test-prop and disabled-prop, disabled  | [test-prop, disabled-prop]     | false          |"
+          + " true",
+      "disabled-env and test-env, disabled    | [disabled-env, test-env]       | false          |"
+          + " true",
+      "test-prop and disabled-prop, enabled   | [test-prop, disabled-prop]     | true           |"
+          + " false",
+      "disabled-env and test-env, enabled     | [disabled-env, test-env]       | true           |"
+          + " false"
     })
     // spotless:on
     void verifyIntegrationJmxfetchConfig(
@@ -4259,26 +4448,46 @@ class ConfigTest {
 
     // spotless:off
     @TableTest({
-      "scenario                               | names                           | defaultEnabled | expected",
-      "no names, default enabled              | []                              | true           | true",
-      "no names, default disabled             | []                              | false          | false",
-      "invalid, default enabled               | [invalid]                       | true           | true",
-      "invalid, default disabled              | [invalid]                       | false          | false",
-      "test-prop                              | [test-prop]                     | false          | true",
-      "test-env                               | [test-env]                      | false          | true",
-      "disabled-prop                          | [disabled-prop]                 | true           | false",
-      "disabled-env                           | [disabled-env]                  | true           | false",
-      "other and test-prop                    | [other, test-prop]              | false          | true",
-      "other and test-env                     | [other, test-env]               | false          | true",
-      "order                                  | [order]                         | false          | true",
-      "test-prop and disabled-prop, disabled  | [test-prop, disabled-prop]      | false          | true",
-      "disabled-env and test-env, disabled    | [disabled-env, test-env]        | false          | true",
-      "test-prop and disabled-prop, enabled   | [test-prop, disabled-prop]      | true           | false",
-      "disabled-env and test-env, enabled     | [disabled-env, test-env]        | true           | false",
-      "alias-prop and disabled-prop, disabled | [alias-prop, disabled-prop]     | false          | true",
-      "disabled-env and alias-env, disabled   | [disabled-env, alias-env]       | false          | true",
-      "alias-prop and disabled-prop, enabled  | [alias-prop, disabled-prop]     | true           | false",
-      "disabled-env and alias-env, enabled    | [disabled-env, alias-env]       | true           | false"
+      "scenario                               | names                           | defaultEnabled |"
+          + " expected",
+      "no names, default enabled              | []                              | true           |"
+          + " true",
+      "no names, default disabled             | []                              | false          |"
+          + " false",
+      "invalid, default enabled               | [invalid]                       | true           |"
+          + " true",
+      "invalid, default disabled              | [invalid]                       | false          |"
+          + " false",
+      "test-prop                              | [test-prop]                     | false          |"
+          + " true",
+      "test-env                               | [test-env]                      | false          |"
+          + " true",
+      "disabled-prop                          | [disabled-prop]                 | true           |"
+          + " false",
+      "disabled-env                           | [disabled-env]                  | true           |"
+          + " false",
+      "other and test-prop                    | [other, test-prop]              | false          |"
+          + " true",
+      "other and test-env                     | [other, test-env]               | false          |"
+          + " true",
+      "order                                  | [order]                         | false          |"
+          + " true",
+      "test-prop and disabled-prop, disabled  | [test-prop, disabled-prop]      | false          |"
+          + " true",
+      "disabled-env and test-env, disabled    | [disabled-env, test-env]        | false          |"
+          + " true",
+      "test-prop and disabled-prop, enabled   | [test-prop, disabled-prop]      | true           |"
+          + " false",
+      "disabled-env and test-env, enabled     | [disabled-env, test-env]        | true           |"
+          + " false",
+      "alias-prop and disabled-prop, disabled | [alias-prop, disabled-prop]     | false          |"
+          + " true",
+      "disabled-env and alias-env, disabled   | [disabled-env, alias-env]       | false          |"
+          + " true",
+      "alias-prop and disabled-prop, enabled  | [alias-prop, disabled-prop]     | true           |"
+          + " false",
+      "disabled-env and alias-env, enabled    | [disabled-env, alias-env]       | true           |"
+          + " false"
     })
     // spotless:on
     void verifyIntegrationTraceAnalyticsConfig(

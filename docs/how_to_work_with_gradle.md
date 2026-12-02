@@ -1524,10 +1524,10 @@ Use the most specific module plugin instead of applying `gradle/java.gradle` dir
 | Testing support modules           | `dd-trace-java.module.testing-support`      |
 
 > [!TIP]
-> * Use `internal-api` for internal API surfaces such as product `*-api` modules or `remote-config-api`. 
-> * Use `internal-library` for internal implementation modules such as product `*-lib` modules, `:communication`, 
->   `:telemetry`, `:utils:*`, and similar shared libraries. 
-> * Use `platform-component` only for platform modules under `:components`; those modules are kept separate 
+> * Use `internal-api` for internal API surfaces such as product `*-api` modules or `remote-config-api`.
+> * Use `internal-library` for internal implementation modules such as product `*-lib` modules, `:communication`,
+>   `:telemetry`, `:utils:*`, and similar shared libraries.
+> * Use `platform-component` only for platform modules under `:components`; those modules are kept separate
 >   because they can grow stricter dependency and testing constraints than general internal libraries.
 
 For example:

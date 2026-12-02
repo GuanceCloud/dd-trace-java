@@ -3,6 +3,7 @@ package datadog.trace.bootstrap.instrumentation.messaging;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import datadog.trace.api.Config;
+import datadog.trace.api.DDTraceId;
 import datadog.trace.bootstrap.instrumentation.api.AgentPropagation;
 import java.nio.ByteBuffer;
 import java.util.Base64;
@@ -15,19 +16,16 @@ public final class DatadogAttributeParser {
 
   private static final Base64.Decoder BASE_64 = Base64.getDecoder();
 
-  private static final String TAGS_KEY = "x-datadog-tags";
-  private static final String LLMOBS_TAG_PREFIX = "_dd.p.llmobs_";
-
   /** Parses trace context properties from the given JSON and passes them to the classifier. */
   public static void forEachProperty(AgentPropagation.KeyClassifier classifier, String json) {
     if (null == json) {
       return;
     }
     try {
-      if (acceptJsonProperty(classifier, json, "x-datadog-trace-id")) {
+      if (acceptTraceIdProperty(classifier, json)) {
         acceptJsonProperty(classifier, json, "x-datadog-parent-id");
         acceptJsonProperty(classifier, json, "x-datadog-sampling-priority");
-        acceptLlmObsPropagationTags(classifier, json);
+        acceptJsonProperty(classifier, json, "x-datadog-tags");
       }
       if (Config.get().isDataStreamsEnabled()) {
         acceptJsonProperty(classifier, json, "dd-pathway-ctx-base64");
@@ -57,39 +55,6 @@ public final class DatadogAttributeParser {
       forEachProperty(classifier, jsonStr);
     } catch (Exception e) {
       log.debug("Problem decoding _datadog context", e);
-    }
-  }
-
-  /**
-   * Forwards the {@code _dd.p.llmobs_*} propagation tags out of {@code x-datadog-tags}, dropping
-   * the rest.
-   */
-  private static void acceptLlmObsPropagationTags(
-      AgentPropagation.KeyClassifier classifier, String json) {
-    String tags = jsonPropertyValue(json, TAGS_KEY);
-    // Nothing to forward is the common case, and it costs a scan rather than a parse.
-    if (null == tags || !tags.contains(LLMOBS_TAG_PREFIX)) {
-      return;
-    }
-    StringBuilder filtered = null;
-    int start = 0;
-    while (start < tags.length()) {
-      int end = tags.indexOf(',', start);
-      if (end < 0) {
-        end = tags.length();
-      }
-      if (tags.startsWith(LLMOBS_TAG_PREFIX, start)) {
-        if (null == filtered) {
-          filtered = new StringBuilder(tags.length());
-        } else {
-          filtered.append(',');
-        }
-        filtered.append(tags, start, end);
-      }
-      start = end + 1;
-    }
-    if (null != filtered) {
-      classifier.accept(TAGS_KEY, filtered.toString());
     }
   }
 
@@ -136,5 +101,26 @@ public final class DatadogAttributeParser {
       }
       from = after;
     }
+  }
+
+  private static boolean acceptTraceIdProperty(
+      AgentPropagation.KeyClassifier classifier, String json) {
+    String traceId = jsonPropertyValue(json, "x-datadog-trace-id");
+    return traceId != null
+        && classifier.accept("x-datadog-trace-id", normalizeTraceIdForDatadogExtraction(traceId));
+  }
+
+  private static String normalizeTraceIdForDatadogExtraction(String traceId) {
+    try {
+      DDTraceId parsed = DDTraceId.from(traceId);
+      return Long.toUnsignedString(parsed.toLong());
+    } catch (NumberFormatException ignored) {
+    }
+    try {
+      DDTraceId parsed = DDTraceId.fromHex(traceId);
+      return Long.toUnsignedString(parsed.toLong());
+    } catch (NumberFormatException ignored) {
+    }
+    return traceId;
   }
 }

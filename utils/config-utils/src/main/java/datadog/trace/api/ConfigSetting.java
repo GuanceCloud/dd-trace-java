@@ -46,6 +46,10 @@ public final class ConfigSetting {
     this.configId = configId;
   }
 
+  public String normalizedKey() {
+    return key.toLowerCase().replace(".", "_");
+  }
+
   public String stringValue() {
     if (value == null) {
       return null;

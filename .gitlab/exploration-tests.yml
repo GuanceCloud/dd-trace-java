@@ -13,10 +13,10 @@ build-exploration-tests-image:
   script:
     - METADATA_FILE=$(mktemp)
     - >
-      docker buildx build 
-      --tag $EXPLORATION_TESTS_IMAGE 
-      --file dd-java-agent/agent-debugger/exploration-tests/Dockerfile.exploration-tests 
-      --push 
+      docker buildx build
+      --tag $EXPLORATION_TESTS_IMAGE
+      --file dd-java-agent/agent-debugger/exploration-tests/Dockerfile.exploration-tests
+      --push
       --metadata-file ${METADATA_FILE}
       dd-java-agent/agent-debugger/exploration-tests
     - ddsign sign $EXPLORATION_TESTS_IMAGE --docker-metadata-file ${METADATA_FILE}

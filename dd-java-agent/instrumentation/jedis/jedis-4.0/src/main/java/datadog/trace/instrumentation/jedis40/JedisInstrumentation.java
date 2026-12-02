@@ -4,6 +4,8 @@ import static datadog.trace.agent.tooling.bytebuddy.matcher.NameMatchers.named;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activateSpan;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.startSpan;
 import static datadog.trace.bootstrap.instrumentation.api.Java8BytecodeBridge.spanFromScope;
+import static java.util.Collections.singletonMap;
+import static net.bytebuddy.matcher.ElementMatchers.isConstructor;
 import static net.bytebuddy.matcher.ElementMatchers.isMethod;
 import static net.bytebuddy.matcher.ElementMatchers.isPublic;
 import static net.bytebuddy.matcher.ElementMatchers.takesArgument;
@@ -13,12 +15,18 @@ import com.google.auto.service.AutoService;
 import datadog.context.ContextScope;
 import datadog.trace.agent.tooling.Instrumenter;
 import datadog.trace.agent.tooling.InstrumenterModule;
+import datadog.trace.bootstrap.InstrumentationContext;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
+import java.util.Map;
 import net.bytebuddy.asm.Advice;
 import redis.clients.jedis.CommandObject;
 import redis.clients.jedis.Connection;
+import redis.clients.jedis.DefaultJedisSocketFactory;
+import redis.clients.jedis.HostAndPort;
 import redis.clients.jedis.JedisClientDecorator;
+import redis.clients.jedis.JedisSocketFactory;
 import redis.clients.jedis.Protocol;
+import redis.clients.jedis.args.Rawable;
 import redis.clients.jedis.commands.ProtocolCommand;
 
 @AutoService(InstrumenterModule.class)
@@ -35,13 +43,43 @@ public final class JedisInstrumentation extends InstrumenterModule.Tracing
   }
 
   @Override
+  public Map<String, String> contextStore() {
+    return singletonMap("redis.clients.jedis.Connection", String.class.getName());
+  }
+
+  @Override
   public void methodAdvice(MethodTransformer transformer) {
+    transformer.applyAdvice(
+        isConstructor(), JedisInstrumentation.class.getName() + "$ConnectionConstructorAdvice");
     transformer.applyAdvice(
         isMethod()
             .and(isPublic())
             .and(named("executeCommand"))
             .and(takesArgument(0, named("redis.clients.jedis.CommandObject"))),
         JedisInstrumentation.class.getName() + "$JedisAdvice");
+  }
+
+  public static class ConnectionConstructorAdvice {
+    @Advice.OnMethodExit(suppress = Throwable.class)
+    public static void after(
+        @Advice.This final Connection connection, @Advice.AllArguments final Object[] args) {
+      String configuredHost = null;
+      if (args.length > 0) {
+        Object firstArg = args[0];
+        if (firstArg instanceof String) {
+          configuredHost = (String) firstArg;
+        } else if (firstArg instanceof HostAndPort) {
+          configuredHost = ((HostAndPort) firstArg).getHost();
+        } else if (firstArg instanceof DefaultJedisSocketFactory) {
+          configuredHost = ((DefaultJedisSocketFactory) firstArg).getHostAndPort().getHost();
+        } else if (firstArg instanceof JedisSocketFactory) {
+          configuredHost = null;
+        }
+      }
+      if (configuredHost != null && !configuredHost.isEmpty()) {
+        InstrumentationContext.get(Connection.class, String.class).put(connection, configuredHost);
+      }
+    }
   }
 
   public static class JedisAdvice {
@@ -55,7 +93,13 @@ public final class JedisInstrumentation extends InstrumenterModule.Tracing
       DECORATE.onConnection(span, thiz);
 
       final ProtocolCommand command = commandObject.getArguments().getCommand();
+      StringBuilder sb = new StringBuilder();
 
+      for (Rawable raw : commandObject.getArguments()) {
+        sb.append(new String(raw.getRaw(), java.nio.charset.StandardCharsets.UTF_8)).append(",");
+      }
+
+      DECORATE.setRaw(span, sb.toString());
       if (command instanceof Protocol.Command) {
         DECORATE.onStatement(span, ((Protocol.Command) command).name());
       } else {

@@ -153,6 +153,9 @@ class TracerVersionPlugin @Inject constructor(
       ?: return extension.defaultVersion.get()
 
     val (lastTagVersion, describeTrailer) = matchResult.destructured
+    if (describeTrailer.startsWith("-ext")) {
+      return describeString.removePrefix(tagPrefix)
+    }
     val hasLaterCommits = describeTrailer.isNotBlank() || !isReleaseTag("$tagPrefix$lastTagVersion")
     val version = Version.parse(lastTagVersion).let {
       when {

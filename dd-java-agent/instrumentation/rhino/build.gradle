@@ -1,0 +1,18 @@
+plugins {
+  id 'dd-trace-java.module.instrumentation'
+}
+
+
+muzzle {
+  pass {
+    group = "org.mozilla"
+    module = "rhino"
+    versions = "[1.7.0,)"
+    assertInverse = true
+  }
+}
+
+dependencies {
+  compileOnly group: 'org.mozilla', name: 'rhino', version: '1.7.10'
+
+}

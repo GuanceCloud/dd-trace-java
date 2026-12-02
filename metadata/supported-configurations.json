@@ -1828,6 +1828,14 @@
         "aliases": []
       }
     ],
+    "DD_HTTP_ERROR_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": []
+      }
+    ],
     "DD_HTTP_SERVER_DECODED_RESOURCE_PRESERVE_SPACES": [
       {
         "version": "A",
@@ -2426,6 +2434,220 @@
         "type": "boolean",
         "default": "true",
         "aliases": ["DD_LOGS_INJECTION"]
+      }
+    ],
+    "DD_LOGS_PATTERN": [
+      {
+        "version": "A",
+        "type": "string",
+        "default": "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger - [%method,%line] %X{dd.service} %X{dd.trace_id} %X{dd.span_id} - %msg%n",
+        "aliases": []
+      }
+    ],
+    "DD_LOGS_PATTERN_INJECT": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": []
+      }
+    ],
+    "DD_LOGS_PATTERN_REPLACE": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": []
+      }
+    ],
+    "DD_ADD_SPAN_POINTERS": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "true",
+        "aliases": []
+      }
+    ],
+    "DD_JDBC_SQL_OBFUSCATION": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": []
+      }
+    ],
+    "DD_LOGS_MDC_TAGS_INJECTION": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "true",
+        "aliases": []
+      }
+    ],
+    "DD_MONGO_OBFUSCATION": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": []
+      }
+    ],
+    "DD_REDIS_COMMAND_ARGS": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": []
+      }
+    ],
+    "DD_ROCKETMQ_CONSUME_IGNORE": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": []
+      }
+    ],
+    "DD_TRACE_DUBBO_PROVIDER_PROPAGATE_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": []
+      }
+    ],
+    "DD_TRACE_DUBBO_REQUEST_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": []
+      }
+    ],
+    "DD_TRACE_DUBBO_RESPONSE_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": []
+      }
+    ],
+    "DD_TRACE_EXPERIMENTAL_KAFKA_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": []
+      }
+    ],
+    "DD_TRACE_FUSESOURCE_MQTT_ANALYTICS_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": [
+          "DD_FUSESOURCE_MQTT_ANALYTICS_ENABLED"
+        ]
+      }
+    ],
+    "DD_TRACE_FUSESOURCE_MQTT_ANALYTICS_SAMPLE_RATE": [
+      {
+        "version": "A",
+        "type": "decimal",
+        "default": "1.0",
+        "aliases": [
+          "DD_FUSESOURCE_MQTT_ANALYTICS_SAMPLE_RATE"
+        ]
+      }
+    ],
+    "DD_TRACE_FUSESOURCE_MQTT_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "true",
+        "aliases": [
+          "DD_TRACE_INTEGRATION_FUSESOURCE_MQTT_ENABLED",
+          "DD_INTEGRATION_FUSESOURCE_MQTT_ENABLED"
+        ]
+      }
+    ],
+    "DD_TRACE_HEADERS_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": []
+      }
+    ],
+    "DD_TRACE_HIVEMQ_MQTT_ANALYTICS_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": [
+          "DD_HIVEMQ_MQTT_ANALYTICS_ENABLED"
+        ]
+      }
+    ],
+    "DD_TRACE_HIVEMQ_MQTT_ANALYTICS_SAMPLE_RATE": [
+      {
+        "version": "A",
+        "type": "decimal",
+        "default": "1.0",
+        "aliases": [
+          "DD_HIVEMQ_MQTT_ANALYTICS_SAMPLE_RATE"
+        ]
+      }
+    ],
+    "DD_TRACE_HIVEMQ_MQTT_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "true",
+        "aliases": [
+          "DD_TRACE_INTEGRATION_HIVEMQ_MQTT_ENABLED",
+          "DD_INTEGRATION_HIVEMQ_MQTT_ENABLED"
+        ]
+      }
+    ],
+    "DD_TRACE_REQUEST_BODY_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": []
+      }
+    ],
+    "DD_TRACE_RESPONSE_BODY_BLACKLIST_URLS": [
+      {
+        "version": "A",
+        "type": "string",
+        "default": null,
+        "aliases": []
+      }
+    ],
+    "DD_TRACE_RESPONSE_BODY_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": []
+      }
+    ],
+    "DD_TRACE_RESPONSE_BODY_ENCODING": [
+      {
+        "version": "A",
+        "type": "string",
+        "default": "utf-8",
+        "aliases": []
+      }
+    ],
+    "DD_TRACE_RESPONSE_BODY_WHITELIST_URLS": [
+      {
+        "version": "A",
+        "type": "string",
+        "default": null,
+        "aliases": []
       }
     ],
     "DD_LOGS_OTEL_ENABLED": [
@@ -4011,6 +4233,14 @@
         "aliases": []
       }
     ],
+    "DD_SERVICE_MAPPING_FILE": [
+      {
+        "version": "A",
+        "type": "string",
+        "default": null,
+        "aliases": []
+      }
+    ],
     "DD_SERVICE_NAME": [
       {
         "version": "A",
@@ -5556,6 +5786,14 @@
         "aliases": ["DD_TRACE_INTEGRATION_CXF_ENABLED", "DD_INTEGRATION_CXF_ENABLED"]
       }
     ],
+    "DD_TRACE_CXF_INVOKER_FALLBACK_TARGET_CLASSES": [
+      {
+        "version": "A",
+        "type": "string",
+        "default": null,
+        "aliases": []
+      }
+    ],
     "DD_TRACE_CXF_INVOKER_ENABLED": [
       {
         "version": "A",
@@ -5621,6 +5859,14 @@
       }
     ],
     "DD_TRACE_DB_CLIENT_SPLIT_BY_HOST": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": []
+      }
+    ],
+    "DD_TRACE_PEER_HOSTNAME_FROM_CONFIG_ENABLED": [
       {
         "version": "A",
         "type": "boolean",
@@ -6505,6 +6751,30 @@
         "version": "B",
         "type": "map",
         "default": "",
+        "aliases": []
+      }
+    ],
+    "DD_TRACE_HEADER_TAGS_DECODING_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": []
+      }
+    ],
+    "DD_TRACE_HEADER_TAGS_ENCODING": [
+      {
+        "version": "A",
+        "type": "string",
+        "default": "UTF-8",
+        "aliases": []
+      }
+    ],
+    "DD_TRACE_HEADER_TAGS_ENCODING_MAPPING": [
+      {
+        "version": "A",
+        "type": "map",
+        "default": null,
         "aliases": []
       }
     ],
@@ -8108,6 +8378,14 @@
         "aliases": ["DD_TRACE_INTEGRATION_LETTUCE_5_ASYNC_ENABLED", "DD_INTEGRATION_LETTUCE_5_ASYNC_ENABLED"]
       }
     ],
+    "DD_TRACE_LETTUCE_5_CLUSTER_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "true",
+        "aliases": ["DD_TRACE_INTEGRATION_LETTUCE_5_CLUSTER_ENABLED", "DD_INTEGRATION_LETTUCE_5_CLUSTER_ENABLED"]
+      }
+    ],
     "DD_TRACE_LETTUCE_5_ENABLED": [
       {
         "version": "A",
@@ -8245,6 +8523,22 @@
       }
     ],
     "DD_TRACE_METHODS": [
+      {
+        "version": "A",
+        "type": "string",
+        "default": null,
+        "aliases": []
+      }
+    ],
+    "DD_TRACE_METHOD_FILE": [
+      {
+        "version": "A",
+        "type": "string",
+        "default": null,
+        "aliases": []
+      }
+    ],
+    "DD_TRACE_METHOD_PACKAGES": [
       {
         "version": "A",
         "type": "string",
@@ -8394,6 +8688,38 @@
         "type": "boolean",
         "default": "true",
         "aliases": ["DD_TRACE_INTEGRATION_MONGO_REACTIVESTREAMS_ENABLED", "DD_INTEGRATION_MONGO_REACTIVESTREAMS_ENABLED"]
+      }
+    ],
+    "DD_TRACE_MOQUETTE_ANALYTICS_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": ["DD_MOQUETTE_ANALYTICS_ENABLED"]
+      }
+    ],
+    "DD_TRACE_MOQUETTE_ANALYTICS_SAMPLE_RATE": [
+      {
+        "version": "A",
+        "type": "decimal",
+        "default": "1.0",
+        "aliases": ["DD_MOQUETTE_ANALYTICS_SAMPLE_RATE"]
+      }
+    ],
+    "DD_TRACE_MOQUETTE_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "true",
+        "aliases": ["DD_TRACE_INTEGRATION_MOQUETTE_ENABLED", "DD_INTEGRATION_MOQUETTE_ENABLED"]
+      }
+    ],
+    "DD_TRACE_MQTT_PAYLOAD_PROPAGATION_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": []
       }
     ],
     "DD_TRACE_MULE_ANALYTICS_ENABLED": [
@@ -8972,6 +9298,30 @@
         "aliases": []
       }
     ],
+    "DD_TRACE_PAHO_MQTT_ANALYTICS_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": ["DD_PAHO_MQTT_ANALYTICS_ENABLED"]
+      }
+    ],
+    "DD_TRACE_PAHO_MQTT_ANALYTICS_SAMPLE_RATE": [
+      {
+        "version": "A",
+        "type": "decimal",
+        "default": "1.0",
+        "aliases": ["DD_PAHO_MQTT_ANALYTICS_SAMPLE_RATE"]
+      }
+    ],
+    "DD_TRACE_PAHO_MQTT_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "true",
+        "aliases": ["DD_TRACE_INTEGRATION_PAHO_MQTT_ENABLED", "DD_INTEGRATION_PAHO_MQTT_ENABLED"]
+      }
+    ],
     "DD_TRACE_PARTIAL_FLUSH_ENABLED": [
       {
         "version": "B",
@@ -9425,6 +9775,14 @@
         "version": "A",
         "type": "int",
         "default": "100",
+        "aliases": []
+      }
+    ],
+    "DD_TRACE_BUFFER_SIZE": [
+      {
+        "version": "A",
+        "type": "int",
+        "default": "1024",
         "aliases": []
       }
     ],
@@ -11474,6 +11832,14 @@
         "type": "boolean",
         "default": "true",
         "aliases": ["DD_TRACE_INTEGRATION_TWILIO_SDK_ENABLED", "DD_INTEGRATION_TWILIO_SDK_ENABLED"]
+      }
+    ],
+    "DD_TRACE_TYRUS_WEBSOCKET_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "true",
+        "aliases": ["DD_TRACE_INTEGRATION_TYRUS_WEBSOCKET_ENABLED", "DD_INTEGRATION_TYRUS_WEBSOCKET_ENABLED"]
       }
     ],
     "DD_TRACE_UNDERTOW_2_0_ENABLED": [

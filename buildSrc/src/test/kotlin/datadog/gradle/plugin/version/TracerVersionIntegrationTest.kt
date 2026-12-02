@@ -56,6 +56,17 @@ class TracerVersionIntegrationTest : VersionPluginsFixture() {
   }
 
   @Test
+  fun `should preserve Guance extension version on tag`() {
+    assertTracerVersion(
+      expectedVersion = "1.69.1-ext",
+      beforeGradle = {
+        initGitRepo()
+        exec("git", "tag", "v1.69.1-ext", "-m", "Guance release")
+      },
+    )
+  }
+
+  @Test
   fun `should increment minor and mark dirtiness`() {
     assertTracerVersion(
       expectedVersion = "1.53.0-SNAPSHOT-DIRTY",

@@ -20,6 +20,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import com.google.auto.service.AutoService;
 import datadog.trace.agent.tooling.Instrumenter;
 import datadog.trace.agent.tooling.InstrumenterModule;
+import datadog.trace.api.InstrumenterConfig;
 import datadog.trace.bootstrap.InstrumentationContext;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpanContext;
@@ -55,7 +56,9 @@ public class LogbackLoggerInstrumentation extends InstrumenterModule.ContextTrac
 
   @Override
   public String[] helperClassNames() {
-    return new String[] {LogsIntakeHelper.class.getName()};
+    return InstrumenterConfig.get().isAppLogsCollectionEnabled()
+        ? new String[] {LogsIntakeHelper.class.getName()}
+        : new String[0];
   }
 
   @Override

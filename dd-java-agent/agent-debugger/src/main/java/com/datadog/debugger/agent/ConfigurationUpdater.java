@@ -128,6 +128,7 @@ public class ConfigurationUpdater implements DebuggerContext.ProbeResolver, Conf
   public void accept(Source source, Collection<? extends ProbeDefinition> definitions) {
     configurationLock.lock();
     try {
+      // 1 有变化，在这里执行
       LOGGER.debug("Received new definitions from {}", source);
       Configuration newConfiguration;
       definitionSources.put(source, definitions);
