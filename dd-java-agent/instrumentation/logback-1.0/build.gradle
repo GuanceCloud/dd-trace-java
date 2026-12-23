@@ -10,6 +10,15 @@ muzzle {
   }
 }
 
+addTestSuiteForDir('logback15Test', 'test')
+
+tasks.named('logback15Test', Test) {
+  testJvmConstraints {
+    minJavaVersion = JavaVersion.VERSION_11
+  }
+}
+
 dependencies {
   compileOnly group: 'ch.qos.logback', name: 'logback-classic', version: '1.0.0'
+  logback15TestImplementation group: 'ch.qos.logback', name: 'logback-classic', version: '1.5.25'
 }

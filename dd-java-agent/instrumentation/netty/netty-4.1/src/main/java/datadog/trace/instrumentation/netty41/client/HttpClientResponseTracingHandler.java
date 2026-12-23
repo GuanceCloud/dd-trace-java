@@ -3,6 +3,8 @@ package datadog.trace.instrumentation.netty41.client;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.noopSpan;
 import static datadog.trace.bootstrap.instrumentation.api.Tags.HTTP_METHOD;
 import static datadog.trace.instrumentation.netty41.AttributeKeys.CLIENT_PARENT_ATTRIBUTE_KEY;
+import static datadog.trace.instrumentation.netty41.AttributeKeys.CLIENT_REQUEST_START_NANOS_ATTRIBUTE_KEY;
+import static datadog.trace.instrumentation.netty41.AttributeKeys.CLIENT_RESPONSE_STREAM_ATTRIBUTE_KEY;
 import static datadog.trace.instrumentation.netty41.AttributeKeys.CONTEXT_ATTRIBUTE_KEY;
 import static datadog.trace.instrumentation.netty41.AttributeKeys.HTTP_CLIENT_UPGRADED_ATTRIBUTE_KEY;
 import static datadog.trace.instrumentation.netty41.client.NettyHttpClientDecorator.DECORATE;
@@ -14,8 +16,10 @@ import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
+import io.netty.handler.codec.http.HttpContent;
 import io.netty.handler.codec.http.HttpHeaderNames;
 import io.netty.handler.codec.http.HttpHeaderValues;
+import io.netty.handler.codec.http.HttpObject;
 import io.netty.handler.codec.http.HttpResponse;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.LastHttpContent;
@@ -67,10 +71,21 @@ public class HttpClientResponseTracingHandler extends ChannelInboundHandlerAdapt
       // Keep the parent context for body chunks arriving after the client span finishes.
       contextAttr.set(callbackContext);
       try (final ContextScope scope = storedContext.attach()) {
+        final Long requestStartNanos =
+            ctx.channel().attr(CLIENT_REQUEST_START_NANOS_ATTRIBUTE_KEY).getAndSet(null);
         DECORATE.onResponse(span, response);
+        final NettyClientResponseStream stream =
+            NettyClientResponseStream.startIfSse(span, response, requestStartNanos);
+        if (stream != null) {
+          ctx.channel().attr(CLIENT_RESPONSE_STREAM_ATTRIBUTE_KEY).set(stream);
+        }
         DECORATE.beforeFinish(span);
         span.finish();
       }
+    }
+
+    if (msg instanceof HttpObject) {
+      handleResponseStream(ctx, msg);
     }
 
     // Informational responses retain the client span for completion, but fire-method advice must
@@ -120,6 +135,7 @@ public class HttpClientResponseTracingHandler extends ChannelInboundHandlerAdapt
   }
 
   private static Context finishExchange(ChannelHandlerContext ctx, Throwable cause, boolean clear) {
+    ctx.channel().attr(CLIENT_REQUEST_START_NANOS_ATTRIBUTE_KEY).set(null);
     // Clear HTTP exchange state before callbacks can start the next request.
     final Attribute<AgentSpan> parentAttr = ctx.channel().attr(CLIENT_PARENT_ATTRIBUTE_KEY);
     final AgentSpan storedParent = clear ? parentAttr.getAndSet(null) : parentAttr.get();
@@ -137,6 +153,46 @@ public class HttpClientResponseTracingHandler extends ChannelInboundHandlerAdapt
         span.finish();
       }
     }
+    if (cause != null) {
+      finishResponseStreamWithError(ctx, cause);
+    } else {
+      finishResponseStream(ctx);
+    }
     return storedContext == null ? parent : storedContext.with(parent);
+  }
+
+  private static void handleResponseStream(final ChannelHandlerContext ctx, final Object msg) {
+    final NettyClientResponseStream stream = getResponseStream(ctx);
+    if (stream == null) {
+      return;
+    }
+    if (msg instanceof HttpContent && ((HttpContent) msg).content().isReadable()) {
+      stream.onChunk();
+    }
+    if (msg instanceof LastHttpContent) {
+      finishResponseStream(ctx);
+    }
+  }
+
+  private static NettyClientResponseStream getResponseStream(final ChannelHandlerContext ctx) {
+    final Object stream = ctx.channel().attr(CLIENT_RESPONSE_STREAM_ATTRIBUTE_KEY).get();
+    return stream instanceof NettyClientResponseStream ? (NettyClientResponseStream) stream : null;
+  }
+
+  private static void finishResponseStream(final ChannelHandlerContext ctx) {
+    final NettyClientResponseStream stream = getResponseStream(ctx);
+    if (stream != null) {
+      ctx.channel().attr(CLIENT_RESPONSE_STREAM_ATTRIBUTE_KEY).remove();
+      stream.finish();
+    }
+  }
+
+  private static void finishResponseStreamWithError(
+      final ChannelHandlerContext ctx, final Throwable cause) {
+    final NettyClientResponseStream stream = getResponseStream(ctx);
+    if (stream != null) {
+      ctx.channel().attr(CLIENT_RESPONSE_STREAM_ATTRIBUTE_KEY).remove();
+      stream.finishWithError(cause);
+    }
   }
 }

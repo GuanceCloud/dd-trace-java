@@ -48,6 +48,9 @@ public class SqsInterceptor extends RequestHandler2 {
 
       String queueUrl = smRequest.getQueueUrl();
       if (queueUrl == null) return request;
+      if (!Config.get().isSqsInjectDatadogAttributeEnabled()) {
+        return request;
+      }
 
       // making a copy of the MessageAttributes before modifying them because they can be stored in
       // a kind of ImmutableMap
@@ -65,6 +68,9 @@ public class SqsInterceptor extends RequestHandler2 {
 
       String queueUrl = smbRequest.getQueueUrl();
       if (queueUrl == null) return request;
+      if (!Config.get().isSqsInjectDatadogAttributeEnabled()) {
+        return request;
+      }
 
       Context context = newContext(request, queueUrl);
       for (SendMessageBatchRequestEntry entry : smbRequest.getEntries()) {

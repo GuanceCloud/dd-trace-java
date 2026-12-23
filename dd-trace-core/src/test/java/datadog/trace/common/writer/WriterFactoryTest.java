@@ -91,6 +91,7 @@ class WriterFactoryTest extends DDJavaSpecification {
     Config config = mock(Config.class);
     when(config.getApiKey()).thenReturn("my-api-key");
     when(config.getAgentUrl()).thenReturn("http://my-agent.url");
+    when(config.getTraceBufferSize()).thenReturn(1024);
     //noinspection unchecked
     doReturn(Prioritization.FAST_LANE)
         .when(config)
@@ -169,6 +170,7 @@ class WriterFactoryTest extends DDJavaSpecification {
     Config config = mock(Config.class);
     when(config.getApiKey()).thenReturn("my-api-key");
     when(config.getAgentUrl()).thenReturn("http://my-agent.url");
+    when(config.getTraceBufferSize()).thenReturn(1024);
     //noinspection unchecked
     doReturn(Prioritization.FAST_LANE)
         .when(config)
@@ -408,6 +410,7 @@ class WriterFactoryTest extends DDJavaSpecification {
   private static Writer createDDAgentWriter(JavaTestHttpServer agent, Sampler sampler)
       throws Exception {
     Config config = mock(Config.class);
+    when(config.getTraceBufferSize()).thenReturn(1024);
     //noinspection unchecked
     doReturn(Prioritization.FAST_LANE)
         .when(config)

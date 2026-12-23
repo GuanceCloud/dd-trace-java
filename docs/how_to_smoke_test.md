@@ -280,7 +280,7 @@ Occurrences of `${name}` are then substituted in both `args(...)` and `jvmArgs(.
 
 ### Extension ordering
 
-Two different orderings are at play, and confusing them is a common way to end up with a `NullPointerException` or a wrong port. 
+Two different orderings are at play, and confusing them is a common way to end up with a `NullPointerException` or a wrong port.
 
 - Static field initialization is plain Java: initializers run in source order when the class loads, so everything a builder reads while it is being constructed must already exist at that point.
 - Extension callback order, meaning whose `beforeAll` runs first, is deterministic but unspecified by JUnit.

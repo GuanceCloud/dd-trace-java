@@ -1,6 +1,7 @@
 package datadog.trace.instrumentation.springamqp;
 
 import static datadog.trace.agent.tooling.bytebuddy.matcher.NameMatchers.named;
+import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activateSpan;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.startSpan;
 import static datadog.trace.bootstrap.instrumentation.api.Java8BytecodeBridge.spanFromScope;
 import static datadog.trace.bootstrap.instrumentation.java.concurrent.ExcludeFilter.ExcludeType.RUNNABLE;
@@ -17,14 +18,20 @@ import datadog.context.ContextScope;
 import datadog.trace.agent.tooling.ExcludeFilterProvider;
 import datadog.trace.agent.tooling.Instrumenter;
 import datadog.trace.agent.tooling.InstrumenterModule;
+import datadog.trace.bootstrap.ContextStore;
 import datadog.trace.bootstrap.InstrumentationContext;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
+import datadog.trace.bootstrap.instrumentation.api.AgentSpanContext;
 import datadog.trace.bootstrap.instrumentation.java.concurrent.ExcludeFilter;
 import datadog.trace.bootstrap.instrumentation.java.concurrent.State;
+import java.net.InetSocketAddress;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import net.bytebuddy.asm.Advice;
 import org.springframework.amqp.core.Message;
+import org.springframework.amqp.core.MessageProperties;
 
 @AutoService(InstrumenterModule.class)
 public class AbstractMessageListenerContainerInstrumentation extends InstrumenterModule.Tracing
@@ -41,7 +48,11 @@ public class AbstractMessageListenerContainerInstrumentation extends Instrumente
 
   @Override
   public Map<String, String> contextStore() {
-    return singletonMap("org.springframework.amqp.core.Message", State.class.getName());
+    Map<String, String> contextStore = new HashMap<>();
+    contextStore.put("org.springframework.amqp.core.Message", State.class.getName());
+    contextStore.put(
+        "org.springframework.amqp.core.MessageProperties", InetSocketAddress.class.getName());
+    return contextStore;
   }
 
   @Override
@@ -62,23 +73,74 @@ public class AbstractMessageListenerContainerInstrumentation extends Instrumente
   public static class ActivateContinuation {
     @Advice.OnMethodEnter(suppress = Throwable.class)
     public static ContextScope activate(@Advice.Argument(1) Object data) {
+      Message message = null;
+      ContextStore<Message, State> messageStateStore =
+          InstrumentationContext.get(Message.class, State.class);
       if (data instanceof Message) {
-        Message message = (Message) data;
-        State state = InstrumentationContext.get(Message.class, State.class).get(message);
-        if (null != state) {
-          ContextContinuation continuation = state.getAndResetContinuation();
-          if (null != continuation) {
-            Context context;
-            try (ContextScope scope = continuation.resume()) {
-              AgentSpan span = startSpan("rabbitmq-amqp", AMQP_CONSUME);
-              span.setMeasured(true);
-              DECORATE.afterStart(span);
-              DECORATE.onConsume(span, message.getMessageProperties().getConsumerQueue());
-              context = scope.context().with(span);
+        message = (Message) data;
+      } else if (data instanceof List) {
+        List<?> messages = (List<?>) data;
+        for (Object element : messages) {
+          if (element instanceof Message) {
+            Message batchMessage = (Message) element;
+            if (message == null) {
+              // A batch-level span uses the first message as its representative parent.
+              message = batchMessage;
+            } else if (batchMessage != message) {
+              // Other message contexts are intentionally not represented by the batch span.
+              State unusedState = messageStateStore.get(batchMessage);
+              if (unusedState != null) {
+                unusedState.closeContinuation();
+              }
             }
-            return context.attach();
           }
         }
+      }
+      if (message == null) {
+        return null;
+      }
+      State state = messageStateStore.get(message);
+      if (null != state) {
+        ContextContinuation continuation = state.getAndResetContinuation();
+        if (null != continuation) {
+          Context context;
+          try (ContextScope scope = continuation.resume()) {
+            AgentSpan span = startSpan("rabbitmq-amqp", AMQP_CONSUME);
+            span.setMeasured(true);
+            DECORATE.afterStart(span);
+            MessageProperties properties = message.getMessageProperties();
+            if (properties != null) {
+              InetSocketAddress connection =
+                  InstrumentationContext.get(MessageProperties.class, InetSocketAddress.class)
+                      .get(properties);
+              if (connection != null) {
+                DECORATE.onPeerConnection(span, connection);
+              }
+            }
+            DECORATE.onConsume(span, properties != null ? properties.getConsumerQueue() : null);
+            context = scope.context().with(span);
+          }
+          return context.attach();
+        }
+      }
+      AgentSpanContext parentContext = SpringRabbitMessageContextHelper.extractParent(message);
+      if (parentContext != null) {
+        AgentSpan span = startSpan("rabbitmq-amqp", AMQP_CONSUME, parentContext);
+        span.setMeasured(true);
+        DECORATE.afterStart(span);
+        MessageProperties properties = message.getMessageProperties();
+        if (properties != null) {
+          InetSocketAddress connection =
+              InstrumentationContext.get(MessageProperties.class, InetSocketAddress.class)
+                  .get(properties);
+          if (connection != null) {
+            DECORATE.onPeerConnection(span, connection);
+          }
+          DECORATE.onConsume(span, properties.getConsumerQueue());
+        } else {
+          DECORATE.onConsume(span, null);
+        }
+        return activateSpan(span);
       }
       return null;
     }

@@ -1,7 +1,6 @@
 package datadog.trace.bootstrap.instrumentation.messaging;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.LinkedHashMap;
@@ -9,12 +8,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.tabletest.junit.TableTest;
 
-/**
- * Covers the behaviour this branch adds to the {@code _datadog} message attribute parser shared by
- * the AWS messaging instrumentations (SQS, SNS, EventBridge, Step Functions): the {@code
- * _dd.p.llmobs_*} propagation tags are forwarded to the extractor out of {@code x-datadog-tags},
- * and every other {@code _dd.p.*} tag stays dropped as it is on master.
- */
+/** Verifies Guance trace ID normalization and complete propagation, including LLMObs tags. */
 class DatadogAttributeParserTest {
 
   private static final String TRACE_CONTEXT =
@@ -37,39 +31,36 @@ class DatadogAttributeParserTest {
     return parse("{" + TRACE_CONTEXT + ",\"x-datadog-tags\":\"" + tags + "\"}");
   }
 
-  /**
-   * The LLMObs tags are kept wherever they sit in the header, and the tags other products key off
-   * are not — forwarding {@code _dd.p.ts} would change ASM consumer sampling and {@code _dd.p.tid}
-   * would change the {@code dd.trace_id} format in logs, neither of which belongs in this change.
-   */
   @TableTest({
-    "scenario          | tags                                                                   | expected                                   ",
-    "llmobs only       | '_dd.p.llmobs_sid=sess-1'                                              | '_dd.p.llmobs_sid=sess-1'                  ",
-    "llmobs first      | '_dd.p.llmobs_sid=sess-1,_dd.p.dm=-1'                                  | '_dd.p.llmobs_sid=sess-1'                  ",
-    "llmobs last       | '_dd.p.dm=-1,_dd.p.llmobs_sid=sess-1'                                  | '_dd.p.llmobs_sid=sess-1'                  ",
-    "llmobs in between | '_dd.p.dm=-1,_dd.p.llmobs_sid=sess-1,_dd.p.tid=6aa01c5400000000'       | '_dd.p.llmobs_sid=sess-1'                  ",
-    "several llmobs    | '_dd.p.llmobs_ml_app=app,_dd.p.tid=6aa01c5400000000,_dd.p.llmobs_sr=1' | '_dd.p.llmobs_ml_app=app,_dd.p.llmobs_sr=1'",
-    "trace source      | '_dd.p.ts=02,_dd.p.llmobs_sid=sess-1'                                  | '_dd.p.llmobs_sid=sess-1'                  ",
-    "empty value       | '_dd.p.llmobs_sid=,_dd.p.dm=-1'                                        | '_dd.p.llmobs_sid='                        "
+    "scenario          | tags",
+    "llmobs only       | '_dd.p.llmobs_sid=sess-1'",
+    "llmobs first      | '_dd.p.llmobs_sid=sess-1,_dd.p.dm=-1'",
+    "llmobs last       | '_dd.p.dm=-1,_dd.p.llmobs_sid=sess-1'",
+    "llmobs in between | '_dd.p.dm=-1,_dd.p.llmobs_sid=sess-1,_dd.p.tid=6aa01c5400000000'",
+    "several llmobs    | '_dd.p.llmobs_ml_app=app,_dd.p.tid=6aa01c5400000000,_dd.p.llmobs_sr=1'",
+    "trace source      | '_dd.p.ts=02,_dd.p.llmobs_sid=sess-1'",
+    "empty value       | '_dd.p.llmobs_sid=,_dd.p.dm=-1'",
+    "no llmobs tags    | '_dd.p.dm=-1,_dd.p.tid=6aa01c5400000000'",
+    "empty header      | ''",
+    "prefix in a value | '_dd.p.dm=_dd.p.llmobs_sid'",
+    "different prefix  | '_dd.p.llmobsx=1'"
   })
-  void forwardsOnlyTheLlmObsPropagationTags(String tags, String expected) {
-    assertEquals(expected, parseWithTags(tags).get("x-datadog-tags"));
+  void forwardsAllPropagationTags(String tags) {
+    assertEquals(tags, parseWithTags(tags).get("x-datadog-tags"));
   }
 
-  /**
-   * A header with nothing to forward is not forwarded at all, rather than forwarded empty — an
-   * empty {@code x-datadog-tags} is not the same thing to the extractor as an absent one.
-   */
-  @TableTest({
-    "scenario                  | tags                                    ",
-    "no llmobs tags            | '_dd.p.dm=-1,_dd.p.tid=6aa01c5400000000'",
-    "empty header              | ''                                      ",
-    "prefix only in a value    | '_dd.p.dm=_dd.p.llmobs_sid'             ",
-    "prefix is not a whole key | '_dd.p.llmobsx=1'                       "
-  })
-  void doesNotForwardAHeaderWithNoLlmObsTags(String tags) {
-    Map<String, String> collected = parseWithTags(tags);
-    assertFalse(collected.containsKey("x-datadog-tags"), () -> "forwarded " + collected);
+  @Test
+  void normalizesHexTraceIdAndKeepsPropagationTags() {
+    Map<String, String> collected =
+        parse(
+            "{\"x-datadog-trace-id\":\"69c0b39f000000002bd8d3176581bf4f\","
+                + "\"x-datadog-parent-id\":\"2585836967003721736\","
+                + "\"x-datadog-sampling-priority\":\"1\","
+                + "\"x-datadog-tags\":\"_dd.p.dm=-1,_dd.p.tid=69c0b39f00000000\"}");
+    assertEquals("3159507236041113423", collected.get("x-datadog-trace-id"));
+    assertEquals("2585836967003721736", collected.get("x-datadog-parent-id"));
+    assertEquals("1", collected.get("x-datadog-sampling-priority"));
+    assertEquals("_dd.p.dm=-1,_dd.p.tid=69c0b39f00000000", collected.get("x-datadog-tags"));
   }
 
   @Test

@@ -5,6 +5,7 @@ import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.traceConfi
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import datadog.trace.api.Config;
+import datadog.trace.api.DDSpanId;
 import datadog.trace.api.DDTags;
 import datadog.trace.api.DDTraceId;
 import datadog.trace.api.IdGenerationStrategy;
@@ -126,6 +127,7 @@ public abstract class AbstractDatadogSparkListener extends SparkListener {
   private final IdGenerationStrategy idGenerationStrategy;
   private final TimeSource timeSource;
 
+  private long applicationSpanId;
   private AgentSpan applicationSpan;
   private SparkListenerApplicationStart applicationStart;
   private final HashMap<String, AgentSpan> streamingBatchSpans = new HashMap<>();
@@ -248,6 +250,8 @@ public abstract class AbstractDatadogSparkListener extends SparkListener {
       String runTags =
           "_dd.trace_id:"
               + traceId.toString()
+              + ";trace_id:"
+              + traceId.toHexString()
               + ";_dd.ol_intake.emit_spans:false;_dd.ol_service:"
               + getServiceForOpenLineage(sparkConf, isRunningOnDatabricks)
               + ";_dd.ol_intake.process_tags:"
@@ -262,6 +266,17 @@ public abstract class AbstractDatadogSparkListener extends SparkListener {
       String olEnv = Config.get().getEnv();
       if (!olEnv.isEmpty()) {
         runTags += ";_dd.ol_env:" + olEnv;
+      }
+      if (!isRunningOnDatabricks && !isStreamingJob) {
+        // OpenLineage sends START before the first job. Reserve the ID without starting a span
+        // for applications that may turn out to be streaming-only.
+        if (applicationSpanId == DDSpanId.ZERO) {
+          applicationSpanId =
+              applicationSpan == null
+                  ? idGenerationStrategy.generateSpanId()
+                  : applicationSpan.getSpanId();
+        }
+        runTags += ";span_id:" + DDSpanId.toString(applicationSpanId);
       }
       openLineageSparkConf.set("spark.openlineage.run.tags", runTags);
       setupOpenLineageCircuitBreaker();
@@ -335,6 +350,9 @@ public abstract class AbstractDatadogSparkListener extends SparkListener {
     AgentTracer.SpanBuilder builder = buildSparkSpan("spark.application", null);
     if (spanLinksEnabled) {
       builder.ignoreActiveSpan().asChildOf(predeterminedTraceIdContext);
+    }
+    if (applicationSpanId != DDSpanId.ZERO) {
+      builder.withSpanId(applicationSpanId);
     }
 
     if (applicationStart != null) {

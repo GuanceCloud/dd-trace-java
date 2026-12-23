@@ -91,6 +91,12 @@ public class JaxRsAnnotationsDecorator extends BaseDecorator {
 
       final AgentSpan localRoot = parent.getLocalRootSpan();
       if (localRoot.getResourceNamePriority() < ResourceNamePriorities.HTTP_FRAMEWORK_ROUTE) {
+        String component = String.valueOf(localRoot.getTag(Tags.COMPONENT));
+        if ("alibaba-dubbo".equals(component)
+            || "dubbo".equals(component)
+            || "apache-dubbo".equals(component)) {
+          return;
+        }
         parent.setTag(Tags.COMPONENT, "jax-rs");
 
         // current handler is a filter

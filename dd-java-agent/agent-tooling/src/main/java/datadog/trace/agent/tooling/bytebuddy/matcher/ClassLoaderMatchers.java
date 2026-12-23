@@ -38,6 +38,8 @@ public final class ClassLoaderMatchers {
   public static boolean canSkipClassLoaderByName(final ClassLoader loader) {
     String classLoaderName = loader.getClass().getName();
     switch (classLoaderName) {
+      // Avoid repeating marker-resource scans for Groovy's per-compilation generated-class loader.
+      case "groovy.lang.GroovyClassLoader$InnerLoader":
       case "org.codehaus.groovy.runtime.callsite.CallSiteClassLoader":
       case "sun.reflect.DelegatingClassLoader":
       case "jdk.internal.reflect.DelegatingClassLoader":

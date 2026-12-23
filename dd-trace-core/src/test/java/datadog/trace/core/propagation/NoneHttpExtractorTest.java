@@ -52,16 +52,24 @@ class NoneHttpExtractorTest extends AbstractHttpExtractorTest {
       @ConvertWith(TraceIdConverter.class) String traceId,
       @ConvertWith(TraceIdConverter.class) String spanId) {
     // spotless:off
-    Map<String, String> headers = headers(
-        "", "empty key",
-        TRACE_ID_KEY, traceId,
-        SPAN_ID_KEY, spanId,
-        OT_BAGGAGE_PREFIX + "k1", "v1",
-        OT_BAGGAGE_PREFIX + "k2", "v2",
-        SOME_HEADER, "my-interesting-info,and-more",
-        SOME_CUSTOM_BAGGAGE_HEADER, "my-interesting-baggage-info",
-        SOME_CUSTOM_BAGGAGE_HEADER_2, "my-interesting-baggage-info-2"
-    );
+    Map<String, String> headers =
+        headers(
+            "",
+            "empty key",
+            TRACE_ID_KEY,
+            traceId,
+            SPAN_ID_KEY,
+            spanId,
+            OT_BAGGAGE_PREFIX + "k1",
+            "v1",
+            OT_BAGGAGE_PREFIX + "k2",
+            "v2",
+            SOME_HEADER,
+            "my-interesting-info,and-more",
+            SOME_CUSTOM_BAGGAGE_HEADER,
+            "my-interesting-baggage-info",
+            SOME_CUSTOM_BAGGAGE_HEADER_2,
+            "my-interesting-baggage-info-2");
     // spotless:on
 
     TagContext context = this.extractor.extract(headers, stringValuesMap());
@@ -75,6 +83,19 @@ class NoneHttpExtractorTest extends AbstractHttpExtractorTest {
     assertEquals(singletonMap(SOME_TAG, "my-interesting-info,and-more"), context.getTags());
     assertEquals(UNSET, context.getSamplingPriority());
     assertNull(context.getOrigin());
+  }
+
+  @WithConfig(key = "trace.header.tags.decoding.enabled", value = "true")
+  @WithConfig(key = "trace.header.tags.encoding", value = "UTF-8")
+  @WithConfig(key = "trace.header.tags.encoding.mapping", value = "SOME_HEADER:GBK")
+  @Test
+  void decodeConfiguredHeaderTagsWithoutChangingBaggage() {
+    TagContext context =
+        this.extractor.extract(
+            headers(SOME_HEADER, "%D6%D0%CE%C4", SOME_CUSTOM_BAGGAGE_HEADER, "%E4%B8%AD"),
+            stringValuesMap());
+    assertEquals("中文", context.getTags().get(SOME_TAG));
+    assertEquals("中", context.getBaggage().get(SOME_BAGGAGE));
   }
 
   @WithConfig(key = REQUEST_HEADER_TAGS_COMMA_ALLOWED, value = "false")
@@ -93,16 +114,24 @@ class NoneHttpExtractorTest extends AbstractHttpExtractorTest {
     this.extractor = NoneCodec.newExtractor(Config.get(), dynamicConfig::captureTraceConfig);
 
     // spotless:off
-    Map<String, String> headers = headers(
-        "", "empty key",
-        TRACE_ID_KEY, "2",
-        SPAN_ID_KEY, "3",
-        OT_BAGGAGE_PREFIX + "k1", "v1",
-        OT_BAGGAGE_PREFIX + "k2", "v2",
-        SOME_HEADER, "my-interesting-info,and-more",
-        SOME_CUSTOM_BAGGAGE_HEADER, "my-interesting-baggage-info",
-        SOME_CUSTOM_BAGGAGE_HEADER_2, "my-interesting-baggage-info-2"
-    );
+    Map<String, String> headers =
+        headers(
+            "",
+            "empty key",
+            TRACE_ID_KEY,
+            "2",
+            SPAN_ID_KEY,
+            "3",
+            OT_BAGGAGE_PREFIX + "k1",
+            "v1",
+            OT_BAGGAGE_PREFIX + "k2",
+            "v2",
+            SOME_HEADER,
+            "my-interesting-info,and-more",
+            SOME_CUSTOM_BAGGAGE_HEADER,
+            "my-interesting-baggage-info",
+            SOME_CUSTOM_BAGGAGE_HEADER_2,
+            "my-interesting-baggage-info-2");
     // spotless:on
 
     TagContext context = this.extractor.extract(headers, stringValuesMap());
@@ -120,10 +149,8 @@ class NoneHttpExtractorTest extends AbstractHttpExtractorTest {
   @ValueSource(booleans = {false, true})
   void extractHeaderTagsWithNoPropagation(boolean withOrigin) {
     // spotless:off
-    Map<String, String> headers = headers(
-        ORIGIN_KEY, withOrigin ? "my-origin" : null,
-        SOME_HEADER, "my-interesting-info"
-    );
+    Map<String, String> headers =
+        headers(ORIGIN_KEY, withOrigin ? "my-origin" : null, SOME_HEADER, "my-interesting-info");
     // spotless:on
 
     TagContext context = this.extractor.extract(headers, stringValuesMap());
@@ -145,16 +172,22 @@ class NoneHttpExtractorTest extends AbstractHttpExtractorTest {
     DD128bTraceId traceId = DD128bTraceId.fromHex(hexId);
     boolean is128bTrace = traceId.toHighOrderLong() != 0;
     // spotless:off
-    Map<String, String> headers = headers(
-        TRACE_ID_KEY, traceId.toString(),
-        SPAN_ID_KEY, "2",
-        OT_BAGGAGE_PREFIX + "k1", "v1",
-        OT_BAGGAGE_PREFIX + "k2", "v2",
-        SOME_HEADER, "my-interesting-info",
-        DATADOG_TAGS_KEY, is128bTrace
-            ? "_dd.p.tid=" + LongStringUtils.toHexStringPadded(traceId.toHighOrderLong(), 16)
-            : null
-    );
+    Map<String, String> headers =
+        headers(
+            TRACE_ID_KEY,
+            traceId.toString(),
+            SPAN_ID_KEY,
+            "2",
+            OT_BAGGAGE_PREFIX + "k1",
+            "v1",
+            OT_BAGGAGE_PREFIX + "k2",
+            "v2",
+            SOME_HEADER,
+            "my-interesting-info",
+            DATADOG_TAGS_KEY,
+            is128bTrace
+                ? "_dd.p.tid=" + LongStringUtils.toHexStringPadded(traceId.toHighOrderLong(), 16)
+                : null);
     // spotless:on
 
     TagContext context = this.extractor.extract(headers, stringValuesMap());
@@ -168,13 +201,18 @@ class NoneHttpExtractorTest extends AbstractHttpExtractorTest {
   @Test
   void extractHttpHeadersWithInvalidNonNumericId() {
     // spotless:off
-    Map<String, String> headers = headers(
-        TRACE_ID_KEY, "traceId",
-        SPAN_ID_KEY,"spanId",
-        OT_BAGGAGE_PREFIX + "k1", "v1",
-        OT_BAGGAGE_PREFIX + "k2", "v2",
-        SOME_HEADER, "my-interesting-info"
-    );
+    Map<String, String> headers =
+        headers(
+            TRACE_ID_KEY,
+            "traceId",
+            SPAN_ID_KEY,
+            "spanId",
+            OT_BAGGAGE_PREFIX + "k1",
+            "v1",
+            OT_BAGGAGE_PREFIX + "k2",
+            "v2",
+            SOME_HEADER,
+            "my-interesting-info");
     // spotless:on
 
     TagContext context = this.extractor.extract(headers, stringValuesMap());

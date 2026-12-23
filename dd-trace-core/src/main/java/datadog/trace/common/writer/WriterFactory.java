@@ -172,6 +172,7 @@ public class WriterFactory {
       DDIntakeWriter.DDIntakeWriterBuilder builder =
           DDIntakeWriter.builder()
               .addTrack(trackType, remoteApi)
+              .traceBufferSize(config.getTraceBufferSize())
               .prioritization(prioritization)
               .healthMetrics(healthMetrics)
               .spanBudget(spanBudget(prioritization, config, healthMetrics))
@@ -237,6 +238,7 @@ public class WriterFactory {
               .agentApi(ddAgentApi)
               .featureDiscovery(featuresDiscovery)
               .droppingPolicy(droppingPolicy)
+              .traceBufferSize(config.getTraceBufferSize())
               .prioritization(prioritization)
               .healthMetrics(healthMetrics)
               .spanBudget(spanBudget(prioritization, config, healthMetrics))

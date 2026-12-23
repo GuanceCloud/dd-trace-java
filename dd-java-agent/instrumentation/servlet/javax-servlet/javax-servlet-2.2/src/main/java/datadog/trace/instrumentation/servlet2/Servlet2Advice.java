@@ -10,11 +10,13 @@ import datadog.context.ContextScope;
 import datadog.trace.api.ClassloaderConfigurationOverrides;
 import datadog.trace.api.Config;
 import datadog.trace.api.CorrelationIdentifier;
+import datadog.trace.api.GlobalTracer;
 import datadog.trace.api.gateway.Flow;
 import datadog.trace.bootstrap.InstrumentationContext;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import datadog.trace.instrumentation.servlet.ServletBlockingHelper;
 import java.security.Principal;
+import java.util.Enumeration;
 import javax.servlet.ServletRequest;
 import javax.servlet.ServletResponse;
 import javax.servlet.http.HttpServletRequest;
@@ -38,13 +40,47 @@ public class Servlet2Advice {
 
     final HttpServletRequest httpServletRequest = (HttpServletRequest) request;
     Object contextAttr = request.getAttribute(DD_CONTEXT_ATTRIBUTE);
+    HttpServletResponse httpServletResponse = (HttpServletResponse) response;
+    httpServletResponse.setHeader("ext_trace_id", GlobalTracer.get().getTraceId());
+
+    StringBuffer requestHeader = new StringBuffer("");
+
+    boolean tracerHeader = Config.get().isTracerHeaderEnabled();
+    if (tracerHeader) {
+      Enumeration<String> headerNames = httpServletRequest.getHeaderNames();
+      int count = 0;
+      while (headerNames.hasMoreElements()) {
+        if (count == 0) {
+          requestHeader.append("{");
+        } else {
+          requestHeader.append(",");
+        }
+        String headerName = headerNames.nextElement();
+        requestHeader
+            .append("\"")
+            .append(headerName)
+            .append("\":")
+            .append("\"")
+            .append(
+                Config.get()
+                    .getHeaderTagDecoder()
+                    .decode(headerName, httpServletRequest.getHeader(headerName))
+                    .replace("\"", ""))
+            .append("\"\n");
+        count++;
+      }
+      if (count > 0) {
+        requestHeader.append("}");
+      }
+    }
+
     if (contextAttr instanceof Context) {
-      final Context existingContext = (Context) contextAttr;
-      final AgentSpan span = spanFromContext(existingContext);
+      final AgentSpan span = spanFromContext((Context) contextAttr);
       if (span != null) {
         ClassloaderConfigurationOverrides.maybeEnrichSpan(span);
         // Tracing might already be applied by the FilterChain or a parent request
         // (forward/include).
+        span.setTag("request_header", requestHeader.toString());
         return false;
       }
     }

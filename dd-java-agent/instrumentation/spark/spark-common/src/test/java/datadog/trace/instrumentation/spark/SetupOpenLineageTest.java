@@ -8,8 +8,13 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 import datadog.trace.api.Config;
+import datadog.trace.api.DDSpanId;
 import datadog.trace.api.DDTraceId;
 import datadog.trace.api.IdGenerationStrategy;
+import datadog.trace.bootstrap.instrumentation.api.AgentTracer;
+import datadog.trace.common.writer.ListWriter;
+import datadog.trace.core.CoreTracer;
+import datadog.trace.core.DDSpan;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -18,6 +23,7 @@ import java.util.Collections;
 import java.util.List;
 import org.apache.spark.SparkConf;
 import org.apache.spark.executor.TaskMetrics;
+import org.apache.spark.scheduler.SparkListenerApplicationStart;
 import org.apache.spark.scheduler.SparkListenerInterface;
 import org.apache.spark.scheduler.SparkListenerJobStart;
 import org.apache.spark.scheduler.StageInfo;
@@ -25,8 +31,11 @@ import org.apache.spark.sql.execution.SparkPlanInfo;
 import org.apache.spark.sql.execution.metric.SQLMetricInfo;
 import org.apache.spark.util.AccumulatorV2;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.tabletest.junit.TableTest;
+import scala.Option;
 
 class SetupOpenLineageTest {
 
@@ -68,10 +77,78 @@ class SetupOpenLineageTest {
   }
 
   @Test
+  void preservesDecimalTraceIdAndIncludesBothHalvesOfTheTraceId() {
+    TestListener listener = newListenerWithOpenLineage();
+    listener.setupOpenLineage(DDTraceId.fromHex("6b24d1bd00000000091f82eb23d4bda4"));
+
+    assertTrue(runTags(listener).contains("_dd.trace_id:657388017049451940"));
+    assertTrue(runTags(listener).contains("trace_id:6b24d1bd00000000091f82eb23d4bda4"));
+  }
+
+  @Test
+  void databricksDoesNotAdvertiseAnApplicationSpan() {
+    SparkConf conf = new SparkConf(false).set("spark.databricks.sparkContextId", "context");
+    TestListener listener = new TestListener(conf, "app", "version");
+    listener.openLineageSparkListener = mock(SparkListenerInterface.class);
+    listener.openLineageSparkConf = new SparkConf(false);
+    listener.setupOpenLineage(DDTraceId.from(42));
+
+    assertTrue(runTags(listener).contains("trace_id:0000000000000000000000000000002a"));
+    assertFalse(runTags(listener).stream().anyMatch(tag -> tag.startsWith("span_id:")));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void startEventReferencesTheFinishedApplicationSpan(boolean withParent) {
+    SparkConf conf = new SparkConf(false);
+    if (withParent) {
+      conf.set("spark.openlineage.parentJobNamespace", "test");
+      conf.set("spark.openlineage.parentJobName", "parent");
+      conf.set("spark.openlineage.parentRunId", "781d6544-54c0-43ca-9089-7fb26343bc2d");
+      conf.set("spark.openlineage.rootParentJobNamespace", "test");
+      conf.set("spark.openlineage.rootParentJobName", "root");
+      conf.set("spark.openlineage.rootParentRunId", "24580a87-e6ba-4139-ac37-7235d3c1f967");
+    }
+    ListWriter writer = new ListWriter();
+    CoreTracer tracer = CoreTracer.builder().writer(writer).strictTraceWrites(true).build();
+    try {
+      TestListener listener;
+      try (MockedStatic<AgentTracer> agent = mockStatic(AgentTracer.class)) {
+        agent.when(AgentTracer::get).thenReturn(tracer);
+        listener = new TestListener(conf, "app", "version");
+      }
+      listener.openLineageSparkListener = mock(SparkListenerInterface.class);
+      listener.openLineageSparkConf = new SparkConf(false);
+      SparkListenerApplicationStart start = mock(SparkListenerApplicationStart.class);
+      when(start.appAttemptId()).thenReturn(Option.empty());
+      when(start.appName()).thenReturn("test");
+      when(start.time()).thenReturn(System.currentTimeMillis());
+      listener.onApplicationStart(start);
+      List<String> tags = runTags(listener);
+      listener.finishApplication(start.time() + 1000, null, 0, null);
+
+      assertEquals(1, writer.size());
+      assertEquals(1, writer.firstTrace().size());
+      DDSpan app = writer.firstTrace().get(0);
+      assertEquals("spark.application", app.getOperationName().toString());
+      assertTrue(tags.contains("_dd.trace_id:" + app.getTraceId()));
+      assertTrue(tags.contains("trace_id:" + app.getTraceId().toHexString()));
+      assertTrue(tags.contains("span_id:" + DDSpanId.toString(app.getSpanId())));
+      assertEquals(tags, runTags(listener));
+      if (withParent) {
+        assertEquals(OpenlineageParentContext.from(conf).get().getSpanId(), app.getParentId());
+      }
+    } finally {
+      tracer.close();
+    }
+  }
+
+  @Test
   void addsOlEnvTagWhenEnvIsSet() {
     TestListener listener = newListenerWithOpenLineage();
 
     Config config = mock(Config.class);
+    when(config.getIdGenerationStrategy()).thenReturn(Config.get().getIdGenerationStrategy());
     when(config.getEnv()).thenReturn("my-env");
     try (MockedStatic<Config> configMock = mockStatic(Config.class)) {
       configMock.when(Config::get).thenReturn(config);
@@ -86,6 +163,7 @@ class SetupOpenLineageTest {
     TestListener listener = newListenerWithOpenLineage();
 
     Config config = mock(Config.class);
+    when(config.getIdGenerationStrategy()).thenReturn(Config.get().getIdGenerationStrategy());
     when(config.getEnv()).thenReturn("");
     try (MockedStatic<Config> configMock = mockStatic(Config.class)) {
       configMock.when(Config::get).thenReturn(config);

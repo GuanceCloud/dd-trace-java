@@ -22,15 +22,15 @@ build-exploration-tests-image:
   script:
     - METADATA_FILE=$(mktemp)
     - >
-      docker buildx build 
-      --tag $EXPLORATION_TESTS_IMAGE 
-      --build-arg JAVA_8_VERSION=$JAVA_8_VERSION 
-      --build-arg JAVA_11_VERSION=$JAVA_11_VERSION 
-      --build-arg JAVA_17_VERSION=$JAVA_17_VERSION 
-      --build-arg JAVA_21_VERSION=$JAVA_21_VERSION 
-      --build-arg MAVEN_VERSION=$MAVEN_VERSION 
-      --file dd-java-agent/agent-debugger/exploration-tests/Dockerfile.exploration-tests 
-      --push 
+      docker buildx build
+      --tag $EXPLORATION_TESTS_IMAGE
+      --build-arg JAVA_8_VERSION=$JAVA_8_VERSION
+      --build-arg JAVA_11_VERSION=$JAVA_11_VERSION
+      --build-arg JAVA_17_VERSION=$JAVA_17_VERSION
+      --build-arg JAVA_21_VERSION=$JAVA_21_VERSION
+      --build-arg MAVEN_VERSION=$MAVEN_VERSION
+      --file dd-java-agent/agent-debugger/exploration-tests/Dockerfile.exploration-tests
+      --push
       --metadata-file ${METADATA_FILE}
       dd-java-agent/agent-debugger/exploration-tests
     - ddsign sign $EXPLORATION_TESTS_IMAGE --docker-metadata-file ${METADATA_FILE}

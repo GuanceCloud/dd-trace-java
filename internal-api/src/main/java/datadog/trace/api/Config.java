@@ -93,10 +93,12 @@ import static datadog.trace.api.ConfigDefaults.DEFAULT_ELASTICSEARCH_PARAMS_ENAB
 import static datadog.trace.api.ConfigDefaults.DEFAULT_EXPERIMENTATAL_JEE_SPLIT_BY_DEPLOYMENT;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_GRPC_CLIENT_ERROR_STATUSES;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_GRPC_SERVER_ERROR_STATUSES;
+import static datadog.trace.api.ConfigDefaults.DEFAULT_HEADER_TAGS_ENCODING;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_HEALTH_METRICS_ENABLED;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_HTTP_CLIENT_ERROR_STATUSES;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_HTTP_CLIENT_SPLIT_BY_DOMAIN;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_HTTP_CLIENT_TAG_QUERY_STRING;
+import static datadog.trace.api.ConfigDefaults.DEFAULT_HTTP_ERROR_ENABLED;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_HTTP_SERVER_ERROR_STATUSES;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_HTTP_SERVER_ROUTE_BASED_NAMING;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_HTTP_SERVER_TAG_QUERY_STRING;
@@ -115,6 +117,7 @@ import static datadog.trace.api.ConfigDefaults.DEFAULT_IAST_WEAK_HASH_ALGORITHMS
 import static datadog.trace.api.ConfigDefaults.DEFAULT_INJECT_DATADOG_ATTRIBUTE;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_INSTRUMENTATION_SOURCE;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_JAX_RS_EXCEPTION_AS_ERROR_ENABLED;
+import static datadog.trace.api.ConfigDefaults.DEFAULT_JDBC_SQL_OBFUSCATION;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_JMX_FETCH_ENABLED;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_JMX_FETCH_MULTIPLE_RUNTIME_SERVICES_ENABLED;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_JMX_FETCH_MULTIPLE_RUNTIME_SERVICES_LIMIT;
@@ -125,10 +128,14 @@ import static datadog.trace.api.ConfigDefaults.DEFAULT_LOGS_OTEL_BATCH_SIZE;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_LOGS_OTEL_INTERVAL;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_LOGS_OTEL_QUEUE_SIZE;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_LOGS_OTEL_TIMEOUT;
+import static datadog.trace.api.ConfigDefaults.DEFAULT_LOG_PATTERN;
+import static datadog.trace.api.ConfigDefaults.DEFAULT_LOG_PATTERN_INJECT;
+import static datadog.trace.api.ConfigDefaults.DEFAULT_LOG_PATTERN_REPLACE;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_METRICS_OTEL_CARDINALITY_LIMIT;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_METRICS_OTEL_EXPERIMENTAL_ENABLED;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_METRICS_OTEL_INTERVAL;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_METRICS_OTEL_TIMEOUT;
+import static datadog.trace.api.ConfigDefaults.DEFAULT_MONGO_OBFUSCATION;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_OTEL_HTTP_CLIENT_ERROR_STATUSES;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_OTLP_GRPC_PORT;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_OTLP_HTTP_LOGS_ENDPOINT;
@@ -137,6 +144,7 @@ import static datadog.trace.api.ConfigDefaults.DEFAULT_OTLP_HTTP_PORT;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_OTLP_HTTP_TRACES_ENDPOINT;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_OTLP_TRACES_TIMEOUT;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_PARTIAL_FLUSH_MIN_SPANS;
+import static datadog.trace.api.ConfigDefaults.DEFAULT_PEER_HOSTNAME_FROM_CONFIG_ENABLED;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_PERF_METRICS_ENABLED;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_PRIORITY_SAMPLING_ENABLED;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_PRIORITY_SAMPLING_FORCE;
@@ -144,6 +152,7 @@ import static datadog.trace.api.ConfigDefaults.DEFAULT_PROPAGATION_B3_PADDING_EN
 import static datadog.trace.api.ConfigDefaults.DEFAULT_PROPAGATION_EXTRACT_LOG_HEADER_NAMES_ENABLED;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_PROPAGATION_STYLE;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_RDS_TAGS_ENABLED;
+import static datadog.trace.api.ConfigDefaults.DEFAULT_REDIS_COMMAND_ARGS;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_REMOTE_CONFIG_ENABLED;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_REMOTE_CONFIG_INTEGRITY_CHECK_ENABLED;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_REMOTE_CONFIG_MAX_EXTRA_SERVICES;
@@ -151,6 +160,7 @@ import static datadog.trace.api.ConfigDefaults.DEFAULT_REMOTE_CONFIG_MAX_PAYLOAD
 import static datadog.trace.api.ConfigDefaults.DEFAULT_REMOTE_CONFIG_POLL_INTERVAL_SECONDS;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_REMOTE_CONFIG_TARGETS_KEY;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_REMOTE_CONFIG_TARGETS_KEY_ID;
+import static datadog.trace.api.ConfigDefaults.DEFAULT_ROCKETMQ_CONSUME_IGNORE;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_RUM_MAJOR_VERSION;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_SCOPE_DEPTH_LIMIT;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_SCOPE_ITERATION_KEEP_ALIVE;
@@ -184,8 +194,13 @@ import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_AWS_SERVICE_REPRESE
 import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_BAGGAGE_MAX_BYTES;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_BAGGAGE_MAX_ITEMS;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_BAGGAGE_TAG_KEYS;
+import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_BUFFER_SIZE;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_CLOUD_PAYLOAD_TAGGING_SERVICES;
+import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_DUBBO_PROVIDER_PROPAGATE_ENABLED;
+import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_DUBBO_REQUEST_ENABLED;
+import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_DUBBO_RESPONSE_ENABLED;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_EXPERIMENTAL_FEATURES_ENABLED;
+import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_HEADER_ENABLED;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_HTTP_RESOURCE_REMOVE_TRAILING_SLASH;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_KEEP_LATENCY_THRESHOLD_MS;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_LAMBDA_SNAPSTART_CLOCK_RESYNC_ENABLED;
@@ -200,7 +215,10 @@ import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_PROPAGATION_EXTRACT
 import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_PROPAGATION_STYLE;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_RATE_LIMIT;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_REPORT_HOSTNAME;
+import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_REQUEST_BODY_ENABLED;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_RESOLVER_ENABLED;
+import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_RESPONSE_BODY_ENABLED;
+import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_RESPONSE_BODY_ENCODING;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_STATS_INTERVAL;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_WRITER_SPAN_BUDGET;
 import static datadog.trace.api.ConfigDefaults.DEFAULT_TRACE_X_DATADOG_TAGS_MAX_LENGTH;
@@ -615,6 +633,7 @@ import static datadog.trace.api.config.TraceInstrumentationConfig.DB_METADATA_FE
 import static datadog.trace.api.config.TraceInstrumentationConfig.ELASTICSEARCH_BODY_AND_PARAMS_ENABLED;
 import static datadog.trace.api.config.TraceInstrumentationConfig.ELASTICSEARCH_BODY_ENABLED;
 import static datadog.trace.api.config.TraceInstrumentationConfig.ELASTICSEARCH_PARAMS_ENABLED;
+import static datadog.trace.api.config.TraceInstrumentationConfig.EXPERIMENTAL_KAFKA_ENABLED;
 import static datadog.trace.api.config.TraceInstrumentationConfig.EXPERIMENTATAL_JEE_SPLIT_BY_DEPLOYMENT;
 import static datadog.trace.api.config.TraceInstrumentationConfig.GOOGLE_PUBSUB_IGNORED_GRPC_METHODS;
 import static datadog.trace.api.config.TraceInstrumentationConfig.GRPC_CLIENT_ERROR_STATUSES;
@@ -635,6 +654,7 @@ import static datadog.trace.api.config.TraceInstrumentationConfig.HYSTRIX_TAGS_E
 import static datadog.trace.api.config.TraceInstrumentationConfig.IGNITE_CACHE_INCLUDE_KEYS;
 import static datadog.trace.api.config.TraceInstrumentationConfig.INTEGRATION_SYNAPSE_LEGACY_OPERATION_NAME;
 import static datadog.trace.api.config.TraceInstrumentationConfig.JAX_RS_EXCEPTION_AS_ERROR_ENABLED;
+import static datadog.trace.api.config.TraceInstrumentationConfig.JDBC_SQL_OBFUSCATION;
 import static datadog.trace.api.config.TraceInstrumentationConfig.JMS_PROPAGATION_DISABLED_QUEUES;
 import static datadog.trace.api.config.TraceInstrumentationConfig.JMS_PROPAGATION_DISABLED_TOPICS;
 import static datadog.trace.api.config.TraceInstrumentationConfig.JMS_UNACKNOWLEDGED_MAX_AGE;
@@ -642,15 +662,23 @@ import static datadog.trace.api.config.TraceInstrumentationConfig.KAFKA_CLIENT_B
 import static datadog.trace.api.config.TraceInstrumentationConfig.KAFKA_CLIENT_PROPAGATION_DISABLED_TOPICS;
 import static datadog.trace.api.config.TraceInstrumentationConfig.LOGS_INJECTION;
 import static datadog.trace.api.config.TraceInstrumentationConfig.LOGS_INJECTION_ENABLED;
+import static datadog.trace.api.config.TraceInstrumentationConfig.LOGS_MDC_TAGS_INJECTION_ENABLED;
+import static datadog.trace.api.config.TraceInstrumentationConfig.LOGS_PATTERN;
+import static datadog.trace.api.config.TraceInstrumentationConfig.LOGS_PATTERN_INJECT;
+import static datadog.trace.api.config.TraceInstrumentationConfig.LOGS_PATTERN_REPLACE;
 import static datadog.trace.api.config.TraceInstrumentationConfig.MESSAGE_BROKER_SPLIT_BY_DESTINATION;
+import static datadog.trace.api.config.TraceInstrumentationConfig.MONGO_OBFUSCATION;
 import static datadog.trace.api.config.TraceInstrumentationConfig.OBFUSCATION_QUERY_STRING_REGEXP;
+import static datadog.trace.api.config.TraceInstrumentationConfig.PEER_HOSTNAME_FROM_CONFIG_ENABLED;
 import static datadog.trace.api.config.TraceInstrumentationConfig.PLAY_REPORT_HTTP_STATUS;
 import static datadog.trace.api.config.TraceInstrumentationConfig.RABBIT_INCLUDE_ROUTINGKEY_IN_RESOURCE;
 import static datadog.trace.api.config.TraceInstrumentationConfig.RABBIT_PROPAGATION_DISABLED_EXCHANGES;
 import static datadog.trace.api.config.TraceInstrumentationConfig.RABBIT_PROPAGATION_DISABLED_QUEUES;
 import static datadog.trace.api.config.TraceInstrumentationConfig.RDS_TAGS_ENABLED;
+import static datadog.trace.api.config.TraceInstrumentationConfig.REDIS_COMMAND_ARGS;
 import static datadog.trace.api.config.TraceInstrumentationConfig.RESILIENCE4J_MEASURED_ENABLED;
 import static datadog.trace.api.config.TraceInstrumentationConfig.RESILIENCE4J_TAG_METRICS_ENABLED;
+import static datadog.trace.api.config.TraceInstrumentationConfig.ROCKETMQ_CONSUME_IGNORE;
 import static datadog.trace.api.config.TraceInstrumentationConfig.SERVLET_ASYNC_TIMEOUT_ERROR;
 import static datadog.trace.api.config.TraceInstrumentationConfig.SERVLET_PRINCIPAL_ENABLED;
 import static datadog.trace.api.config.TraceInstrumentationConfig.SERVLET_ROOT_CONTEXT_SERVICE_NAME;
@@ -677,7 +705,11 @@ import static datadog.trace.api.config.TracerConfig.CLOCK_SYNC_PERIOD;
 import static datadog.trace.api.config.TracerConfig.ENABLE_TRACE_AGENT_V05;
 import static datadog.trace.api.config.TracerConfig.FORCE_CLEAR_TEXT_HTTP_FOR_INTAKE_CLIENT;
 import static datadog.trace.api.config.TracerConfig.HEADER_TAGS;
+import static datadog.trace.api.config.TracerConfig.HEADER_TAGS_DECODING_ENABLED;
+import static datadog.trace.api.config.TracerConfig.HEADER_TAGS_ENCODING;
+import static datadog.trace.api.config.TracerConfig.HEADER_TAGS_ENCODING_MAPPING;
 import static datadog.trace.api.config.TracerConfig.HTTP_CLIENT_ERROR_STATUSES;
+import static datadog.trace.api.config.TracerConfig.HTTP_ERROR_ENABLED;
 import static datadog.trace.api.config.TracerConfig.HTTP_SERVER_ERROR_STATUSES;
 import static datadog.trace.api.config.TracerConfig.ID_GENERATION_STRATEGY;
 import static datadog.trace.api.config.TracerConfig.PARTIAL_FLUSH_ENABLED;
@@ -697,6 +729,7 @@ import static datadog.trace.api.config.TracerConfig.SCOPE_ITERATION_KEEP_ALIVE;
 import static datadog.trace.api.config.TracerConfig.SCOPE_STRICT_MODE;
 import static datadog.trace.api.config.TracerConfig.SECURE_RANDOM;
 import static datadog.trace.api.config.TracerConfig.SERVICE_MAPPING;
+import static datadog.trace.api.config.TracerConfig.SERVICE_MAPPING_FILE;
 import static datadog.trace.api.config.TracerConfig.SPAN_SAMPLING_RULES;
 import static datadog.trace.api.config.TracerConfig.SPAN_SAMPLING_RULES_FILE;
 import static datadog.trace.api.config.TracerConfig.SPAN_TAGS;
@@ -713,6 +746,7 @@ import static datadog.trace.api.config.TracerConfig.TRACE_AWS_SERVICE_REPRESENTA
 import static datadog.trace.api.config.TracerConfig.TRACE_BAGGAGE_MAX_BYTES;
 import static datadog.trace.api.config.TracerConfig.TRACE_BAGGAGE_MAX_ITEMS;
 import static datadog.trace.api.config.TracerConfig.TRACE_BAGGAGE_TAG_KEYS;
+import static datadog.trace.api.config.TracerConfig.TRACE_BUFFER_SIZE;
 import static datadog.trace.api.config.TracerConfig.TRACE_BUILDER_TAGS_PRECEDENCE_ENABLED;
 import static datadog.trace.api.config.TracerConfig.TRACE_CLIENT_IP_HEADER;
 import static datadog.trace.api.config.TracerConfig.TRACE_CLIENT_IP_RESOLVER_ENABLED;
@@ -722,8 +756,12 @@ import static datadog.trace.api.config.TracerConfig.TRACE_CLOUD_PAYLOAD_TAGGING_
 import static datadog.trace.api.config.TracerConfig.TRACE_CLOUD_REQUEST_PAYLOAD_TAGGING;
 import static datadog.trace.api.config.TracerConfig.TRACE_CLOUD_RESPONSE_PAYLOAD_TAGGING;
 import static datadog.trace.api.config.TracerConfig.TRACE_DENSE_TAGS_ENABLED;
+import static datadog.trace.api.config.TracerConfig.TRACE_DUBBO_PROVIDER_PROPAGATE_ENABLED;
+import static datadog.trace.api.config.TracerConfig.TRACE_DUBBO_REQUEST_ENABLED;
+import static datadog.trace.api.config.TracerConfig.TRACE_DUBBO_RESPONSE_ENABLED;
 import static datadog.trace.api.config.TracerConfig.TRACE_EXPERIMENTAL_FEATURES_ENABLED;
 import static datadog.trace.api.config.TracerConfig.TRACE_GIT_METADATA_ENABLED;
+import static datadog.trace.api.config.TracerConfig.TRACE_HEADER_ENABLED;
 import static datadog.trace.api.config.TracerConfig.TRACE_HTTP_CLIENT_ERROR_STATUSES;
 import static datadog.trace.api.config.TracerConfig.TRACE_HTTP_CLIENT_PATH_RESOURCE_NAME_MAPPING;
 import static datadog.trace.api.config.TracerConfig.TRACE_HTTP_RESOURCE_REMOVE_TRAILING_SLASH;
@@ -751,7 +789,12 @@ import static datadog.trace.api.config.TracerConfig.TRACE_PROPAGATION_STYLE_INJE
 import static datadog.trace.api.config.TracerConfig.TRACE_RATE_LIMIT;
 import static datadog.trace.api.config.TracerConfig.TRACE_REMOVE_INTEGRATION_SERVICE_NAMES_ENABLED;
 import static datadog.trace.api.config.TracerConfig.TRACE_REPORT_HOSTNAME;
+import static datadog.trace.api.config.TracerConfig.TRACE_REQUEST_BODY_ENABLED;
 import static datadog.trace.api.config.TracerConfig.TRACE_RESOLVER_ENABLED;
+import static datadog.trace.api.config.TracerConfig.TRACE_RESPONSE_BODY_BLACKLIST_URLS;
+import static datadog.trace.api.config.TracerConfig.TRACE_RESPONSE_BODY_ENABLED;
+import static datadog.trace.api.config.TracerConfig.TRACE_RESPONSE_BODY_ENCODING;
+import static datadog.trace.api.config.TracerConfig.TRACE_RESPONSE_BODY_WHITELIST_URLS;
 import static datadog.trace.api.config.TracerConfig.TRACE_SAMPLE_RATE;
 import static datadog.trace.api.config.TracerConfig.TRACE_SAMPLING_OPERATION_RULES;
 import static datadog.trace.api.config.TracerConfig.TRACE_SAMPLING_RULES;
@@ -986,6 +1029,7 @@ public class Config {
   private final Map<String, String> tags;
   private final Map<String, String> spanTags;
   private final Map<String, String> jmxTags;
+  private final HeaderTagDecoder headerTagDecoder;
   private final Map<String, String> requestHeaderTags;
   private final Map<String, String> responseHeaderTags;
   private final Map<String, String> baggageMapping;
@@ -1112,6 +1156,9 @@ public class Config {
   private final int traceStatsInterval;
 
   private final boolean reportHostName;
+  private final String logPattern;
+  private final boolean logPatternReplace;
+  private final boolean logPatternInject;
 
   private final boolean traceAnalyticsEnabled;
   private final String traceClientIpHeader;
@@ -1128,6 +1175,7 @@ public class Config {
   private final String traceSamplingRules;
   private final Double traceSampleRate;
   private final int traceRateLimit;
+  private final int traceBufferSize;
   private final String spanSamplingRules;
   private final String spanSamplingRulesFile;
 
@@ -1155,6 +1203,8 @@ public class Config {
   private final int profilingExceptionHistogramMaxCollectionSize;
   private final boolean profilingExcludeAgentThreads;
   private final boolean profilingUploadSummaryOn413Enabled;
+
+  private final boolean logsMDCTagsInjectionEnabled;
   private final boolean profilingRecordExceptionMessage;
 
   private final boolean crashTrackingAgentless;
@@ -1361,7 +1411,8 @@ public class Config {
   private final boolean kafkaClientPropagationEnabled;
   private final Set<String> kafkaClientPropagationDisabledTopics;
   private final boolean kafkaClientBase64DecodingEnabled;
-
+  // enable the Kafka-3.8 instrumentation manually until testing issues are resolved.
+  private final boolean experimentalKafkaEnabled;
   private final boolean jmsPropagationEnabled;
   private final Set<String> jmsPropagationDisabledTopics;
   private final Set<String> jmsPropagationDisabledQueues;
@@ -1465,6 +1516,14 @@ public class Config {
   private final int dogStatsDPort;
   private final boolean lambdaStripInjectedContextEnabled;
 
+  private final boolean jdbcSqlObfuscation;
+  private final boolean rocketMQConsumeIgnore;
+
+  private final boolean mongoObfuscation;
+
+  private final boolean redisCommandArgs;
+  private final boolean peerHostnameFromConfigEnabled;
+
   private String env;
   private String version;
   private final String primaryTag;
@@ -1486,9 +1545,19 @@ public class Config {
   private final boolean websocketMessagesInheritSampling;
   private final boolean websocketMessagesSeparateTraces;
   private final boolean websocketTagSessionId;
+  private final boolean tracerHeaderEnabled;
+  private final boolean tracerRequestBodyEnabled;
+  private final boolean tracerResponseBodyEnabled;
+  private final String tracerResponseBodyEncoding;
+  private final String tracerResponseBodyBlackListUrls;
+  private final String tracerResponseBodyWhiteListUrls;
   private final boolean axisPromoteResourceName;
   private final float traceFlushIntervalSeconds;
   private final long tracePostProcessingTimeout;
+
+  private final boolean dubboProviderPropagateEnabled;
+  private final boolean dubboRequestEnabled;
+  private final boolean dubboResponseEnabled;
 
   private final boolean telemetryDebugRequestsEnabled;
 
@@ -1497,6 +1566,7 @@ public class Config {
   private final String agentlessLogSubmissionUrl;
   private final String agentlessLogSubmissionProduct;
 
+  private final boolean httpErrorEnabled;
   private final Set<String> cloudPayloadTaggingServices;
   @Nullable private final List<JsonPath> cloudRequestPayloadTagging;
   @Nullable private final List<JsonPath> cloudResponsePayloadTagging;
@@ -1701,7 +1771,8 @@ public class Config {
     }
     if (!strategyName.equals("RANDOM") && !strategyName.equals("SECURE_RANDOM")) {
       log.warn(
-          "*** you are using an unsupported id generation strategy {} - this can impact correctness of traces",
+          "*** you are using an unsupported id generation strategy {} - this can impact correctness"
+              + " of traces",
           strategyName);
     }
     idGenerationStrategy = strategy;
@@ -1796,7 +1867,7 @@ public class Config {
 
     traceResolverEnabled =
         configProvider.getBoolean(TRACE_RESOLVER_ENABLED, DEFAULT_TRACE_RESOLVER_ENABLED);
-    serviceMapping = configProvider.getMergedMap(SERVICE_MAPPING);
+    serviceMapping = configProvider.getMergedMapWithFile(SERVICE_MAPPING, SERVICE_MAPPING_FILE);
 
     {
       final Map<String, String> tags = new HashMap<>(configProvider.getMergedMap(GLOBAL_TAGS));
@@ -1833,6 +1904,11 @@ public class Config {
           configProvider.getMergedMapWithOptionalMappings(
               "http.response.headers.", true, HEADER_TAGS, RESPONSE_HEADER_TAGS);
     }
+    headerTagDecoder =
+        new HeaderTagDecoder(
+            configProvider.getBoolean(HEADER_TAGS_DECODING_ENABLED, false),
+            configProvider.getString(HEADER_TAGS_ENCODING, DEFAULT_HEADER_TAGS_ENCODING),
+            configProvider.getMergedMap(HEADER_TAGS_ENCODING_MAPPING));
     requestHeaderTagsCommaAllowed =
         configProvider.getBoolean(REQUEST_HEADER_TAGS_COMMA_ALLOWED, true);
 
@@ -1919,6 +1995,7 @@ public class Config {
                 : DEFAULT_HTTP_CLIENT_ERROR_STATUSES,
             HTTP_CLIENT_ERROR_STATUSES);
 
+    httpErrorEnabled = configProvider.getBoolean(HTTP_ERROR_ENABLED, DEFAULT_HTTP_ERROR_ENABLED);
     httpServerTagQueryString =
         configProvider.getBoolean(
             HTTP_SERVER_TAG_QUERY_STRING, DEFAULT_HTTP_SERVER_TAG_QUERY_STRING);
@@ -2497,6 +2574,14 @@ public class Config {
         (long) configProvider.getInteger(TRACER_METRICS_MAX_PENDING, defaultMaxPending)
             * LEGACY_BATCH_SIZE;
     tracerMetricsMaxPending = (int) Math.min(requestedMaxPending, MAX_SAFE_ARRAY_SIZE);
+
+    logPattern = configProvider.getString(LOGS_PATTERN, DEFAULT_LOG_PATTERN);
+    logPatternReplace =
+        configProvider.getBoolean(LOGS_PATTERN_REPLACE, DEFAULT_LOG_PATTERN_REPLACE);
+    logPatternInject = configProvider.getBoolean(LOGS_PATTERN_INJECT, DEFAULT_LOG_PATTERN_INJECT);
+
+    logsMDCTagsInjectionEnabled = configProvider.getBoolean(LOGS_MDC_TAGS_INJECTION_ENABLED, true);
+
     reportHostName =
         configProvider.getBoolean(TRACE_REPORT_HOSTNAME, DEFAULT_TRACE_REPORT_HOSTNAME);
 
@@ -2535,6 +2620,7 @@ public class Config {
     traceSamplingRules = configProvider.getString(TRACE_SAMPLING_RULES);
     traceSampleRate = configProvider.getDouble(TRACE_SAMPLE_RATE);
     traceRateLimit = configProvider.getInteger(TRACE_RATE_LIMIT, DEFAULT_TRACE_RATE_LIMIT);
+    traceBufferSize = configProvider.getInteger(TRACE_BUFFER_SIZE, DEFAULT_TRACE_BUFFER_SIZE);
     spanSamplingRules = configProvider.getString(SPAN_SAMPLING_RULES);
     spanSamplingRulesFile = configProvider.getString(SPAN_SAMPLING_RULES_FILE);
 
@@ -2600,13 +2686,15 @@ public class Config {
         || profilingEnabled == ProfilingEnablement.INJECTED) {
       if (profilingStartDelayValue != PROFILING_START_DELAY_DEFAULT) {
         log.info(
-            "Profiling start delay is set to {}s, but profiling enablement is set to auto. Using the default delay of {}s.",
+            "Profiling start delay is set to {}s, but profiling enablement is set to auto. Using"
+                + " the default delay of {}s.",
             profilingStartDelayValue,
             PROFILING_START_DELAY_DEFAULT);
       }
       if (profilingStartForceFirstValue != PROFILING_START_FORCE_FIRST_DEFAULT) {
         log.info(
-            "Profiling is requested to start immediately, but profiling enablement is set to auto. Profiling will be started with delay of {}s.",
+            "Profiling is requested to start immediately, but profiling enablement is set to auto."
+                + " Profiling will be started with delay of {}s.",
             PROFILING_START_DELAY_DEFAULT);
       }
       profilingStartDelayValue = PROFILING_START_DELAY_DEFAULT;
@@ -3255,11 +3343,24 @@ public class Config {
     sqsPropagationEnabled = isPropagationEnabled(true, "sqs");
     sqsBodyPropagationEnabled = configProvider.getBoolean(SQS_BODY_PROPAGATION_ENABLED, false);
 
+    jdbcSqlObfuscation =
+        configProvider.getBoolean(JDBC_SQL_OBFUSCATION, DEFAULT_JDBC_SQL_OBFUSCATION);
+
+    rocketMQConsumeIgnore =
+        configProvider.getBoolean(ROCKETMQ_CONSUME_IGNORE, DEFAULT_ROCKETMQ_CONSUME_IGNORE);
+
+    mongoObfuscation = configProvider.getBoolean(MONGO_OBFUSCATION, DEFAULT_MONGO_OBFUSCATION);
+    redisCommandArgs = configProvider.getBoolean(REDIS_COMMAND_ARGS, DEFAULT_REDIS_COMMAND_ARGS);
+    peerHostnameFromConfigEnabled =
+        configProvider.getBoolean(
+            PEER_HOSTNAME_FROM_CONFIG_ENABLED, DEFAULT_PEER_HOSTNAME_FROM_CONFIG_ENABLED);
+
     kafkaClientPropagationEnabled = isPropagationEnabled(true, "kafka", "kafka.client");
     kafkaClientPropagationDisabledTopics =
         tryMakeImmutableSet(configProvider.getList(KAFKA_CLIENT_PROPAGATION_DISABLED_TOPICS));
     kafkaClientBase64DecodingEnabled =
         configProvider.getBoolean(KAFKA_CLIENT_BASE64_DECODING_ENABLED, false);
+    experimentalKafkaEnabled = configProvider.getBoolean(EXPERIMENTAL_KAFKA_ENABLED, false);
     jmsPropagationEnabled = isPropagationEnabled(true, "jms");
     jmsPropagationDisabledTopics =
         tryMakeImmutableSet(configProvider.getList(JMS_PROPAGATION_DISABLED_TOPICS));
@@ -3369,6 +3470,30 @@ public class Config {
             DATA_JOBS_SPARK_DATABRICKS_TASK_IDLE_TIMEOUT_SECONDS,
             DEFAULT_DATA_JOBS_SPARK_DATABRICKS_TASK_IDLE_TIMEOUT_SECONDS);
 
+    tracerHeaderEnabled =
+        configProvider.getBoolean(TRACE_HEADER_ENABLED, DEFAULT_TRACE_HEADER_ENABLED);
+    tracerRequestBodyEnabled =
+        configProvider.getBoolean(TRACE_REQUEST_BODY_ENABLED, DEFAULT_TRACE_REQUEST_BODY_ENABLED);
+
+    tracerResponseBodyBlackListUrls = configProvider.getString(TRACE_RESPONSE_BODY_BLACKLIST_URLS);
+    tracerResponseBodyWhiteListUrls = configProvider.getString(TRACE_RESPONSE_BODY_WHITELIST_URLS);
+
+    dubboProviderPropagateEnabled =
+        configProvider.getBoolean(
+            TRACE_DUBBO_PROVIDER_PROPAGATE_ENABLED, DEFAULT_TRACE_DUBBO_PROVIDER_PROPAGATE_ENABLED);
+    dubboRequestEnabled =
+        configProvider.getBoolean(TRACE_DUBBO_REQUEST_ENABLED, DEFAULT_TRACE_DUBBO_REQUEST_ENABLED);
+
+    dubboResponseEnabled =
+        configProvider.getBoolean(
+            TRACE_DUBBO_RESPONSE_ENABLED, DEFAULT_TRACE_DUBBO_RESPONSE_ENABLED);
+
+    tracerResponseBodyEnabled =
+        configProvider.getBoolean(TRACE_RESPONSE_BODY_ENABLED, DEFAULT_TRACE_RESPONSE_BODY_ENABLED);
+    tracerResponseBodyEncoding =
+        configProvider.getString(
+            TRACE_RESPONSE_BODY_ENCODING, DEFAULT_TRACE_RESPONSE_BODY_ENCODING);
+
     dataStreamsEnabled =
         configProvider.getBoolean(DATA_STREAMS_ENABLED, DEFAULT_DATA_STREAMS_ENABLED);
     dataStreamsBucketDurationSeconds =
@@ -3421,8 +3546,9 @@ public class Config {
         && (longRunningTraceInitialFlushInterval < 10
             || longRunningTraceInitialFlushInterval > 450)) {
       log.warn(
-          "Provided long running trace initial flush interval of {} seconds. It should be between 10 seconds and 7.5 minutes."
-              + "Setting the flush interval to the default value of {} seconds .",
+          "Provided long running trace initial flush interval of {} seconds. It should be between"
+              + " 10 seconds and 7.5 minutes.Setting the flush interval to the default value of {}"
+              + " seconds .",
           longRunningTraceInitialFlushInterval,
           DEFAULT_TRACE_LONG_RUNNING_INITIAL_FLUSH_INTERVAL);
       longRunningTraceInitialFlushInterval = DEFAULT_TRACE_LONG_RUNNING_INITIAL_FLUSH_INTERVAL;
@@ -3430,8 +3556,9 @@ public class Config {
     if (longRunningEnabled
         && (longRunningTraceFlushInterval < 20 || longRunningTraceFlushInterval > 450)) {
       log.warn(
-          "Provided long running trace flush interval of {} seconds. It should be between 20 seconds and 7.5 minutes."
-              + "Setting the flush interval to the default value of {} seconds .",
+          "Provided long running trace flush interval of {} seconds. It should be between 20"
+              + " seconds and 7.5 minutes.Setting the flush interval to the default value of {}"
+              + " seconds .",
           longRunningTraceFlushInterval,
           DEFAULT_TRACE_LONG_RUNNING_FLUSH_INTERVAL);
       longRunningTraceFlushInterval = DEFAULT_TRACE_LONG_RUNNING_FLUSH_INTERVAL;
@@ -3485,21 +3612,24 @@ public class Config {
           && testOptimizationManifestFile == null
           && !testOptimizationPayloadsInFiles) {
         throw new FatalAgentMisconfigurationError(
-            "Attempt to start in CI Visibility in Agentless mode without API key. "
-                + "Please ensure that either an API key is configured, or the tracer is set up to work with the Agent");
+            "Attempt to start in CI Visibility in Agentless mode without API key. Please ensure"
+                + " that either an API key is configured, or the tracer is set up to work with the"
+                + " Agent");
       }
 
       // Profiling
       if (profilingAgentless) {
         log.warn(
-            "Agentless profiling activated but no api key provided. Profile uploading will likely fail");
+            "Agentless profiling activated but no api key provided. Profile uploading will likely"
+                + " fail");
       }
 
       // LLM Observability
       if (isLlmObsEnabled() && llmObsAgentlessEnabled) {
         throw new FatalAgentMisconfigurationError(
-            "Attempt to start LLM Observability in Agentless mode without API key. "
-                + "Please ensure that either an API key is configured, or the tracer is set up to work with the Agent");
+            "Attempt to start LLM Observability in Agentless mode without API key. Please ensure"
+                + " that either an API key is configured, or the tracer is set up to work with the"
+                + " Agent");
       }
     }
 
@@ -3894,6 +4024,10 @@ public class Config {
     return serviceMapping;
   }
 
+  public HeaderTagDecoder getHeaderTagDecoder() {
+    return headerTagDecoder;
+  }
+
   public Map<String, String> getRequestHeaderTags() {
     return requestHeaderTags;
   }
@@ -3932,6 +4066,10 @@ public class Config {
 
   public BitSet getHttpClientErrorStatuses() {
     return httpClientErrorStatuses;
+  }
+
+  public boolean isHttpErrorEnabled() {
+    return httpErrorEnabled;
   }
 
   public boolean isHttpServerTagQueryString() {
@@ -4366,7 +4504,8 @@ public class Config {
     }
     if (limit > MAX_TRACE_STATS_CARDINALITY_LIMIT) {
       log.warn(
-          "trace.stats.{}.cardinality.limit={} exceeds the maximum of {}; using default {} to avoid excessive memory use.",
+          "trace.stats.{}.cardinality.limit={} exceeds the maximum of {}; using default {} to avoid"
+              + " excessive memory use.",
           tagName,
           limit,
           MAX_TRACE_STATS_CARDINALITY_LIMIT,
@@ -4378,6 +4517,22 @@ public class Config {
 
   public boolean isLogsInjectionEnabled() {
     return logsInjectionEnabled;
+  }
+
+  public String getLogPattern() {
+    return logPattern;
+  }
+
+  public boolean isLogPatternReplace() {
+    return logPatternReplace;
+  }
+
+  public boolean isLogPatternInject() {
+    return logPatternInject;
+  }
+
+  public boolean isLogsMDCTagsInjectionEnabled() {
+    return logsMDCTagsInjectionEnabled;
   }
 
   public boolean isAppLogsCollectionEnabled() {
@@ -4426,6 +4581,10 @@ public class Config {
     return traceRateLimit;
   }
 
+  public int getTraceBufferSize() {
+    return traceBufferSize;
+  }
+
   public String getSpanSamplingRules() {
     return spanSamplingRules;
   }
@@ -4438,9 +4597,9 @@ public class Config {
     if (Platform.isNativeImage()) {
       if (!instrumenterConfig.isProfilingEnabled() && profilingEnabled.isActive()) {
         log.warn(
-            "Profiling was not enabled during the native image build. "
-                + "Please set DD_PROFILING_ENABLED=true in your native image build configuration if you want"
-                + "to use profiling.");
+            "Profiling was not enabled during the native image build. Please set"
+                + " DD_PROFILING_ENABLED=true in your native image build configuration if you"
+                + " wantto use profiling.");
       }
     }
     return profilingEnabled.isActive() && instrumenterConfig.isProfilingEnabled();
@@ -5435,6 +5594,10 @@ public class Config {
     return kafkaClientBase64DecodingEnabled;
   }
 
+  public boolean isExperimentalKafkaEnabled() {
+    return experimentalKafkaEnabled;
+  }
+
   public boolean isRabbitPropagationEnabled() {
     return rabbitPropagationEnabled;
   }
@@ -5753,6 +5916,37 @@ public class Config {
 
   public boolean isLambdaStripInjectedContextEnabled() {
     return lambdaStripInjectedContextEnabled;
+  }
+
+  /**
+   * @return A map of tags to be applied only to the local application root span.
+   */
+  public boolean isTracerHeaderEnabled() {
+    return tracerHeaderEnabled;
+  }
+
+  public boolean isTracerRequestBodyEnabled() {
+    return tracerRequestBodyEnabled;
+  }
+
+  public boolean isDubboProviderPropagateEnabled() {
+    return dubboProviderPropagateEnabled;
+  }
+
+  public boolean isDubboRequestEnabled() {
+    return dubboRequestEnabled;
+  }
+
+  public boolean isDubboResponseEnabled() {
+    return dubboResponseEnabled;
+  }
+
+  public boolean isTracerResponseBodyEnabled() {
+    return tracerResponseBodyEnabled;
+  }
+
+  public String getTracerResponseBodyEncoding() {
+    return tracerResponseBodyEncoding.toLowerCase();
   }
 
   /**
@@ -6086,7 +6280,8 @@ public class Config {
     if (parsedVersion < SpanNaming.SCHEMA_MIN_VERSION
         || parsedVersion > SpanNaming.SCHEMA_MAX_VERSION) {
       log.warn(
-          "Invalid attribute schema version {} invalid or out of range [v{}, v{}]. Defaulting to v{}",
+          "Invalid attribute schema version {} invalid or out of range [v{}, v{}]. Defaulting to"
+              + " v{}",
           versionStr,
           SpanNaming.SCHEMA_MIN_VERSION,
           SpanNaming.SCHEMA_MAX_VERSION,
@@ -6876,7 +7071,8 @@ public class Config {
 
     if (flags.size() > MAX_CODE_COVERAGE_FLAGS) {
       log.warn(
-          "Cannot apply {} code coverage report flags: the maximum supported number is {}. The report will be uploaded without flags.",
+          "Cannot apply {} code coverage report flags: the maximum supported number is {}. The"
+              + " report will be uploaded without flags.",
           flags.size(),
           MAX_CODE_COVERAGE_FLAGS);
       return Collections.emptyList();
@@ -7043,6 +7239,34 @@ public class Config {
     }
   }
 
+  public boolean getRocketMQConsumeIgnore() {
+    return rocketMQConsumeIgnore;
+  }
+
+  public boolean getJdbcSqlObfuscation() {
+    return jdbcSqlObfuscation;
+  }
+
+  public boolean getMongoObfuscation() {
+    return mongoObfuscation;
+  }
+
+  public boolean getRedisCommandArgs() {
+    return redisCommandArgs;
+  }
+
+  public boolean isPeerHostnameFromConfigEnabled() {
+    return peerHostnameFromConfigEnabled;
+  }
+
+  public String getTracerResponseBodyBlackListUrls() {
+    return tracerResponseBodyBlackListUrls;
+  }
+
+  public String getTracerResponseBodyWhiteListUrls() {
+    return tracerResponseBodyWhiteListUrls;
+  }
+
   @Override
   public String toString() {
     return "Config{"
@@ -7116,6 +7340,8 @@ public class Config {
         + spanTags
         + ", jmxTags="
         + jmxTags
+        + ", headerTagDecoder="
+        + headerTagDecoder
         + ", requestHeaderTags="
         + requestHeaderTags
         + ", responseHeaderTags="
@@ -7126,6 +7352,8 @@ public class Config {
         + httpServerErrorStatuses
         + ", httpClientErrorStatuses="
         + httpClientErrorStatuses
+        + ", httpErrorEnabled="
+        + httpErrorEnabled
         + ", httpServerTagQueryString="
         + httpServerTagQueryString
         + ", httpServerRawQueryString="
@@ -7144,6 +7372,18 @@ public class Config {
         + httpClientSplitByDomain
         + ", httpResourceRemoveTrailingSlash="
         + httpResourceRemoveTrailingSlash
+        + ", tracerHeaderEnabled="
+        + tracerHeaderEnabled
+        + ", tracerRequestBodyEnabled="
+        + tracerRequestBodyEnabled
+        + ", tracerResponseBodyEnabled="
+        + tracerResponseBodyEnabled
+        + ", tracerResponseBodyEncoding="
+        + tracerResponseBodyEncoding
+        + ", tracerResponseBodyBlackListUrls="
+        + tracerResponseBodyBlackListUrls
+        + ", tracerResponseBodyWhiteListUrls="
+        + tracerResponseBodyWhiteListUrls
         + ", dbClientSplitByInstance="
         + dbClientSplitByInstance
         + ", dbClientSplitByInstanceTypeSuffix="
@@ -7245,6 +7485,16 @@ public class Config {
         + tracerMetricsMaxAggregates
         + ", tracerMetricsMaxPending="
         + tracerMetricsMaxPending
+        + ", logsInjectionEnabled="
+        + logsInjectionEnabled
+        + ", logsMDCTagsInjectionEnabled="
+        + logsMDCTagsInjectionEnabled
+        + ", logPattern="
+        + logPattern
+        + ", logPatternReplace="
+        + logPatternReplace
+        + ", logPatternInject="
+        + logPatternInject
         + ", reportHostName="
         + reportHostName
         + ", traceAnalyticsEnabled="
@@ -7259,6 +7509,8 @@ public class Config {
         + traceSampleRate
         + ", traceRateLimit="
         + traceRateLimit
+        + ", traceBufferSize="
+        + traceBufferSize
         + ", spanSamplingRules="
         + spanSamplingRules
         + ", spanSamplingRulesFile="
@@ -7542,6 +7794,16 @@ public class Config {
         + jdkSocketEnabled
         + ", cloudPayloadTaggingServices="
         + cloudPayloadTaggingServices
+        + ", jdbcSqlObfuscation="
+        + jdbcSqlObfuscation
+        + ", rocketMQConsumeIgnore="
+        + rocketMQConsumeIgnore
+        + ", mongoObfuscation="
+        + mongoObfuscation
+        + ", peerHostnameFromConfigEnabled="
+        + peerHostnameFromConfigEnabled
+        + ", dubboProviderPropagateEnabled="
+        + dubboProviderPropagateEnabled
         + ", cloudRequestPayloadTagging="
         + cloudRequestPayloadTagging
         + ", cloudResponsePayloadTagging="
