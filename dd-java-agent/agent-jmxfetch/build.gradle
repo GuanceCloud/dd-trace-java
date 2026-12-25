@@ -1,11 +1,6 @@
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
 
 import java.nio.file.Files
-import java.nio.file.attribute.BasicFileAttributes
-import java.util.stream.Collectors
-
-import static java.nio.file.StandardCopyOption.REPLACE_EXISTING
-import static java.nio.file.StandardOpenOption.CREATE
 
 plugins {
   id 'com.gradleup.shadow'
@@ -45,81 +40,58 @@ tasks.named("shadowJar", ShadowJar) {
   }
 }
 
-tasks.register("submodulesUpdate", Exec) {
+def gitMetadata = rootProject.file('.git')
+def submodulesUpdate = tasks.register('submodulesUpdate', Exec) {
   group = 'Build Setup'
-  description = 'Initializes and updates integrations-core git submodule'
-  commandLine 'git', 'submodule', 'update', '--init', 'integrations-core'
-  def submoduleHead = file("${project.rootDir}/.git/modules/dd-java-agent/agent-jmxfetch/integrations-core/HEAD")
-  if (submoduleHead.exists()) {
-    inputs.file "${project.rootDir}/.git/modules/dd-java-agent/agent-jmxfetch/integrations-core/HEAD"
-  }
-  def integrationsCore = file("$projectDir/integrations-core")
-  outputs.dir integrationsCore
-  if (integrationsCore.list().length == 0) {
-    outputs.upToDateWhen { false }
-  }
+  description = 'Check out the integrations-core revision pinned by the parent repository'
+  // Git owns the checkout. Never treat the submodule source tree as a Gradle output.
+  onlyIf { gitMetadata.exists() }
+  commandLine 'git', 'submodule', 'update', '--init', '--', 'integrations-core'
 }
 
 abstract class CopyMetricConfigsTask extends DefaultTask {
-  def static final METRICS_FILENAME = 'metrics.yaml'
-  def static final REPORT_LOCATION = 'datadog/trace/agent/jmxfetch/metricconfigs'
-  def static final REPORT_FILENAME = 'metricconfigs.txt'
-
-  @InputDirectory
-  File inputDirectory
+  @InputFiles
+  @PathSensitive(PathSensitivity.RELATIVE)
+  abstract ConfigurableFileCollection getMetricFiles()
 
   @OutputDirectory
-  File outputDirectory
+  abstract DirectoryProperty getOutputDirectory()
+
+  @Inject
+  abstract FileSystemOperations getFileSystemOperations()
 
   @TaskAction
-  def copyMetricConfig() {
-    def configDirectoryPath = createConfigDirectory()
-    def configPaths = Files.find(this.inputDirectory.toPath(), 10, this::checkMetricsFile)
-    .map(p -> copyMetricsFile(configDirectoryPath, p))
-    // Keep the packaged list independent of filesystem traversal order.
-    .sorted()
-    .collect(Collectors.toList())
-    saveConfig(configDirectoryPath.parent, configPaths)
-  }
-
-  def createConfigDirectory() {
-    def configDirectoryPath = this.outputDirectory.toPath().resolve(REPORT_LOCATION)
-    if (!Files.isDirectory(configDirectoryPath)) {
-      Files.createDirectories(configDirectoryPath)
+  void copyMetricConfig() {
+    def configs = metricFiles.files.findAll { it.getText('UTF-8').contains('jmx_metrics:') }
+    if (configs.empty) {
+      throw new GradleException('No JMX metrics found. Initialize the integrations-core submodule.')
     }
-    return configDirectoryPath
-  }
 
-  static def saveConfig(java.nio.file.Path reportDirectory, List < String > configPaths) {
-    def reportPath = reportDirectory.resolve(REPORT_FILENAME)
-    Files.write(reportPath, configPaths, CREATE)
-  }
-
-  static def checkMetricsFile(java.nio.file.Path path, BasicFileAttributes attributes) {
-    if (METRICS_FILENAME != path.fileName.toString()) {
-      return false
+    def resources = outputDirectory.dir('datadog/trace/agent/jmxfetch').get().asFile
+    def configDir = new File(resources, 'metricconfigs')
+    fileSystemOperations.sync {
+      from configs
+      into configDir
+      duplicatesStrategy = DuplicatesStrategy.FAIL
+      eachFile { details -> details.name = details.file.parentFile.parentFile.name + '.yaml' }
     }
-    if (!Files.lines(path).anyMatch(s -> s.contains('jmx_metrics:'))) {
-      return false
-    }
-    return true
-  }
-
-  static def copyMetricsFile(java.nio.file.Path configDirectoryPath, java.nio.file.Path configPath) {
-    def outputFilename = configPath.parent.parent.fileName.toString() + '.yaml'
-    Files.copy(configPath, configDirectoryPath.resolve(outputFilename), REPLACE_EXISTING)
-    return outputFilename
+    // Regenerate the complete, deterministic runtime index even when integrations are removed.
+    Files.write(new File(resources, 'metricconfigs.txt').toPath(), configDir.list().toList().sort())
   }
 }
 
-tasks.register('copyMetricConfigs', CopyMetricConfigsTask) {
+// Select integration resources only, excluding the scaffolding templates in integrations-core.
+def integrationMetrics = fileTree('integrations-core') {
+  include '*/datadog_checks/*/data/metrics.yaml'
+}
+
+def copyMetricConfigs = tasks.register('copyMetricConfigs', CopyMetricConfigsTask) {
   group = 'Build Setup'
-  description = 'Copy metrics.yaml files from integrations-core into resources'
-  inputDirectory = file("$projectDir/integrations-core")
-  outputDirectory = file("$buildDir/integrations-core-resources")
+  description = 'Copy JMX metrics from integrations-core into resources'
+  metricFiles.from(integrationMetrics).builtBy(submodulesUpdate)
+  outputDirectory.set(layout.buildDirectory.dir('integrations-core-resources'))
 }
 
-tasks.named("processResources", ProcessResources) {
-  dependsOn 'copyMetricConfigs'
-  from("$buildDir/integrations-core-resources")
+tasks.named('processResources', ProcessResources) {
+  from(copyMetricConfigs)
 }

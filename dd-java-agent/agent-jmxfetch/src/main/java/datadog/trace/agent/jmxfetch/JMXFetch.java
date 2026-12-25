@@ -23,8 +23,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Scanner;
-import java.util.SortedSet;
-import java.util.TreeSet;
 import org.datadog.jmxfetch.App;
 import org.datadog.jmxfetch.AppConfig;
 import org.slf4j.Logger;
@@ -56,10 +54,12 @@ public class JMXFetch {
       // Reduce noisiness of jmxfetch logging.
       SystemProperties.set("org.slf4j.simpleLogger.log.org.datadog.jmxfetch", "warn");
     }
-    System.setProperty("dd.jmxfetch.jmx_metric_fetch.enabled", "true");
+    final boolean otlpRuntimeMetricsEnabled =
+        InstrumenterConfig.get().isMetricsOtelEnabled() && config.isMetricsOtlpExporterEnabled();
     final String jmxFetchConfigDir = config.getJmxFetchConfigDir();
     final List<String> jmxFetchConfigs = config.getJmxFetchConfigs();
-    final List<String> internalMetricsConfigs = getInternalMetricFiles();
+    final List<String> internalMetricsConfigs =
+        getInternalMetricFiles(config, otlpRuntimeMetricsEnabled);
     final List<String> metricsConfigs = config.getJmxFetchMetricsConfigs();
     final Integer checkPeriod = config.getJmxFetchCheckPeriod();
     final Integer refreshBeansPeriod = config.getJmxFetchRefreshBeansPeriod();
@@ -94,8 +94,6 @@ public class JMXFetch {
           statsDConnectionString);
     }
 
-    final boolean otlpRuntimeMetricsEnabled =
-        InstrumenterConfig.get().isMetricsOtelEnabled() && config.isMetricsOtlpExporterEnabled();
     final boolean websphereEnabled =
         config.isJmxFetchIntegrationEnabled(Collections.singletonList("websphere"), false);
 
@@ -238,7 +236,8 @@ public class JMXFetch {
   }
 
   @SuppressForbidden
-  private static List<String> getInternalMetricFiles() {
+  private static List<String> getInternalMetricFiles(
+      Config agentConfig, boolean otlpRuntimeMetricsEnabled) {
     try (final InputStream metricConfigsStream =
         JMXFetch.class.getResourceAsStream("metricconfigs.txt")) {
       if (metricConfigsStream == null) {
@@ -250,13 +249,15 @@ public class JMXFetch {
       Scanner scanner = new Scanner(metricConfigsStream, StandardCharsets.UTF_8.name());
       scanner.useDelimiter("\n");
       final List<String> result = new ArrayList<>();
-      final SortedSet<String> integrationName = new TreeSet<>();
       while (scanner.hasNext()) {
         String config = scanner.next();
-        integrationName.clear();
-        integrationName.add(config.replace(".yaml", ""));
+        String integrationName = config.replace(".yaml", "");
+        // Guance's extra JVM metrics follow the JVM collector unless explicitly configured.
+        boolean defaultEnabled =
+            !otlpRuntimeMetricsEnabled && "jmx_metric_fetch".equals(integrationName);
 
-        if (!Config.get().isJmxFetchIntegrationEnabled(integrationName, false)) {
+        if (!agentConfig.isJmxFetchIntegrationEnabled(
+            Collections.singletonList(integrationName), defaultEnabled)) {
           log.debug(
               "skipping metric config `{}` because integration {} is disabled",
               config,

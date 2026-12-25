@@ -570,6 +570,19 @@ tasks.register('verifyAgentJarContents') {
     // Inspect jar content
     new JarFile(jarFile).withCloseable { jf ->
       jf.entries().each { ze -> entries[ze.name] = ze.size }
+
+      // JMXFetch discovers bundled integrations through this list at runtime.
+      def jmxRoot = 'jmxfetch/datadog/trace/agent/jmxfetch/metricconfigs'
+      def index = jf.getJarEntry(jmxRoot + '.txt')
+      def configs = index == null ? [] : jf.getInputStream(index).withCloseable { it.readLines('UTF-8') }
+      if (!configs.contains('kafka.yaml')) {
+        failures.add('JMXFetch metricconfigs.txt is missing or does not list kafka.yaml')
+      }
+      configs.each { name ->
+        if (!entries[jmxRoot + '/' + name]) {
+          failures.add("Missing or empty JMXFetch metric config: ${name}")
+        }
+      }
     }
 
     // Required entries

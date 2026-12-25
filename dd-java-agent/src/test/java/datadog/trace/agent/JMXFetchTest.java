@@ -145,16 +145,20 @@ class JMXFetchTest {
   }
 
   @TableTest({
-    "scenario               | names           | enable | expectedConfigs",
-    "no integration         | []              | true   | {}             ",
-    "tomcat disabled        | [tomcat]        | false  | {}             ",
-    "tomcat enabled         | [tomcat]        | true   | {tomcat}       ",
-    "kafka enabled          | [kafka]         | true   | {kafka}        ",
-    "tomcat, kafka enabled  | [tomcat, kafka] | true   | {tomcat, kafka}",
-    "tomcat, kafka disabled | [tomcat, kafka] | false  | {}             ",
-    "invalid enabled        | [invalid]       | true   | {}             "
+    "scenario                 | names              | enable | otlp  | expectedConfigs                  ",
+    "Guance defaults          | []                 | true   | false | {jmx_metric_fetch}               ",
+    "extra JVM metrics off    | [jmx_metric_fetch] | false  | false | {}                               ",
+    "tomcat disabled          | [tomcat]           | false  | false | {jmx_metric_fetch}               ",
+    "tomcat enabled           | [tomcat]           | true   | false | {jmx_metric_fetch, tomcat}       ",
+    "kafka enabled            | [kafka]            | true   | false | {jmx_metric_fetch, kafka}        ",
+    "tomcat, kafka enabled    | [tomcat, kafka]    | true   | false | {jmx_metric_fetch, tomcat, kafka}",
+    "tomcat, kafka disabled   | [tomcat, kafka]    | false  | false | {jmx_metric_fetch}               ",
+    "invalid enabled          | [invalid]          | true   | false | {jmx_metric_fetch}               ",
+    "OTLP with kafka          | [kafka]            | true   | true  | {kafka}                          ",
+    "OTLP with JVM metrics on | [jmx_metric_fetch] | true   | true  | {jmx_metric_fetch}               "
   })
-  void testJmxFetchConfig(List<String> names, boolean enable, Set<String> expectedConfigs)
+  void testJmxFetchConfig(
+      List<String> names, boolean enable, boolean otlp, Set<String> expectedConfigs)
       throws Exception {
     // setup
     List<String> jvmArgs =
@@ -165,6 +169,10 @@ class JMXFetchTest {
                 "-Ddd.jmxfetch.statsd.port=" + jmxStatsSocket.getLocalPort(),
                 "-Ddd.trace.debug=true",
                 "-Ddd.writer.type=DDAgentWriter"));
+    if (otlp) {
+      jvmArgs.add("-Ddd.metrics.otel.enabled=true");
+      jvmArgs.add("-Ddd.metrics.otel.exporter=otlp");
+    }
     for (String name : names) {
       jvmArgs.add("-Ddd.jmxfetch." + name + ".enabled=" + enable);
     }
