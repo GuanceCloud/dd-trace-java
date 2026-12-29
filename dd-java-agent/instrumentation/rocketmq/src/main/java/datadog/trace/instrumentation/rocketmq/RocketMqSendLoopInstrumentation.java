@@ -38,7 +38,9 @@ public class RocketMqSendLoopInstrumentation extends InstrumenterModule.Tracing
 
     @Advice.OnMethodExit(onThrowable = Throwable.class, suppress = Throwable.class)
     public static void exit(@Advice.Enter RocketMqSendState state) {
-      if (state != null) state.close();
+      if (state != null) {
+        state.close();
+      }
     }
   }
 }

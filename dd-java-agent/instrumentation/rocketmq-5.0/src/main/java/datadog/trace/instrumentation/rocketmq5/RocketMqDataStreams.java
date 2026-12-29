@@ -19,28 +19,39 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public final class RocketMqDataStreams {
+  private static final String ROCKETMQ = "rocketmq";
   private static final Logger LOG = LoggerFactory.getLogger(RocketMqDataStreams.class);
 
   public static void publish(
       PublishingMessageImpl message, ContextStore<PublishingMessageImpl, String> store)
       throws IOException {
-    if (store.get(message) != null) return;
+    if (store.get(message) != null) {
+      return;
+    }
     AgentDataStreamsMonitoring monitoring = AgentTracer.get().getDataStreamsMonitoring();
     AgentSpan span = activeSpan();
     PathwayContext pathway =
         span == null ? monitoring.newPathwayContext() : span.spanContext().getPathwayContext();
-    DataStreamsTags tags = DataStreamsTags.create("rocketmq", OUTBOUND, message.getTopic());
-    pathway.setCheckpoint(
-        DataStreamsContext.create(tags, 0, message.getBody().remaining()), monitoring::add);
-    String encoded = pathway.encode();
-    if (encoded != null) store.put(message, encoded);
+    DataStreamsTags tags = DataStreamsTags.create(ROCKETMQ, OUTBOUND, message.getTopic());
+    DataStreamsContext dsm = DataStreamsContext.create(tags, 0, message.getBody().remaining());
+    String encoded;
+    // Concurrent sends can share the active span's pathway. Encode this checkpoint before the next.
+    synchronized (pathway) {
+      pathway.setCheckpoint(dsm, monitoring::add);
+      encoded = pathway.encode();
+    }
+    if (encoded != null) {
+      store.put(message, encoded);
+    }
   }
 
   public static void consume(AgentSpan span, MessageView message, String group) {
-    if (!traceConfig().isDataStreamsEnabled()) return;
+    if (!traceConfig().isDataStreamsEnabled()) {
+      return;
+    }
     try {
       DataStreamsTags tags =
-          DataStreamsTags.createWithGroup("rocketmq", INBOUND, message.getTopic(), group);
+          DataStreamsTags.createWithGroup(ROCKETMQ, INBOUND, message.getTopic(), group);
       long born = message.getBornTimestamp();
       AgentTracer.get()
           .getDataStreamsMonitoring()

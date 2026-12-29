@@ -53,7 +53,9 @@ public class ReceiveSpanFinishingCallback implements FutureCallback<ReceiveMessa
         childSpan.setTag("topic", topic);
         childSpan.setTag("status", "success");
         // Push consumers checkpoint at listener delivery, after local buffering.
-        if (simpleConsumer) RocketMqDataStreams.consume(childSpan, messageView, consumerGroup);
+        if (simpleConsumer) {
+          RocketMqDataStreams.consume(childSpan, messageView, consumerGroup);
+        }
       } finally {
         childSpan.finish();
       }

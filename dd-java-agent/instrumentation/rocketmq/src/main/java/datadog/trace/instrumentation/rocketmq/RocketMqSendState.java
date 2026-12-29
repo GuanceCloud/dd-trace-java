@@ -9,6 +9,7 @@ import datadog.trace.api.datastreams.AgentDataStreamsMonitoring;
 import datadog.trace.api.datastreams.DataStreamsContext;
 import datadog.trace.api.datastreams.DataStreamsTags;
 import datadog.trace.api.datastreams.PathwayContext;
+import datadog.trace.api.datastreams.StatsPoint;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import datadog.trace.bootstrap.instrumentation.api.AgentTracer;
 import java.util.Collection;
@@ -24,6 +25,7 @@ public final class RocketMqSendState {
   private final int size;
   private final String original;
   private boolean recorded;
+  private StatsPoint pending;
 
   private RocketMqSendState(RocketMqSendState previous, Message message) {
     this.previous = previous;
@@ -54,7 +56,9 @@ public final class RocketMqSendState {
     } else {
       CURRENT.set(previous);
     }
-    if (recorded) restore();
+    if (recorded) {
+      restore();
+    }
   }
 
   private void restore() {
@@ -72,7 +76,7 @@ public final class RocketMqSendState {
 
   private static DataStreamsContext outbound(Message message, int size) {
     return DataStreamsContext.create(
-        DataStreamsTags.create("rocketmq", OUTBOUND, message.getTopic()), 0, size);
+        DataStreamsTags.create(RocketMqDecorator.ROCKETMQ, OUTBOUND, message.getTopic()), 0, size);
   }
 
   static DataStreamsContext checkpoint(Message message) {
@@ -99,13 +103,26 @@ public final class RocketMqSendState {
     AgentSpan span = activeSpan();
     RocketMqSendState head = null;
     try {
+      // RocketMQ requires all messages in a batch to have the same topic.
+      DataStreamsTags tags = null;
       for (Message message : messages) {
-        head = new RocketMqSendState(head, message);
+        if (tags == null) {
+          tags = DataStreamsTags.create(RocketMqDecorator.ROCKETMQ, OUTBOUND, message.getTopic());
+        }
+        RocketMqSendState state = new RocketMqSendState(head, message);
         PathwayContext pathway =
             span == null ? monitoring.newPathwayContext() : span.spanContext().getPathwayContext();
-        pathway.setCheckpoint(outbound(message, head.size), monitoring::add);
-        String encoded = pathway.encode();
-        if (encoded != null) MessageAccessor.putProperty(message, PROPAGATION_KEY_BASE64, encoded);
+        DataStreamsContext dsm = DataStreamsContext.create(tags, 0, state.size);
+        String encoded;
+        // Wait for the SDK to validate and encode the batch before reporting its points.
+        synchronized (pathway) {
+          pathway.setCheckpoint(dsm, point -> state.pending = point);
+          encoded = pathway.encode();
+        }
+        if (encoded != null) {
+          MessageAccessor.putProperty(message, PROPAGATION_KEY_BASE64, encoded);
+          head = state;
+        }
       }
     } catch (Throwable ignored) {
       // Return the partial list so the exit advice can still restore the application messages.
@@ -114,9 +131,16 @@ public final class RocketMqSendState {
   }
 
   /** Restore in reverse order, including when a batch contains the same instance twice. */
-  public void restoreBatch() {
+  public void finishBatch(boolean success) {
     for (RocketMqSendState state = this; state != null; state = state.previous) {
-      state.restore();
+      try {
+        state.restore();
+        if (success && state.pending != null) {
+          AgentTracer.get().getDataStreamsMonitoring().add(state.pending);
+        }
+      } catch (Throwable ignored) {
+        // One read-only properties map must not prevent restoration of the remaining messages.
+      }
     }
   }
 }

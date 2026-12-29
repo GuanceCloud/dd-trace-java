@@ -11,7 +11,9 @@ public class TextMapExtractAdapter implements AgentPropagation.ContextVisitor<Me
   @Override
   public void forEachKey(MessageExt carrier, AgentPropagation.KeyClassifier classifier) {
     Map<String, String> objectAttachments = carrier.getProperties();
-    if (objectAttachments == null) return;
+    if (objectAttachments == null) {
+      return;
+    }
     for (Map.Entry<String, String> entry : objectAttachments.entrySet()) {
       if (null != entry.getValue()) {
         if (!classifier.accept(entry.getKey(), entry.getValue())) {

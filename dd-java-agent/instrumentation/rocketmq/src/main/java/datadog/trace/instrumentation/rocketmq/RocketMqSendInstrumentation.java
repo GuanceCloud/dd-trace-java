@@ -63,8 +63,11 @@ public class RocketMqSendInstrumentation extends InstrumenterModule.Tracing
     }
 
     @Advice.OnMethodExit(onThrowable = Throwable.class, suppress = Throwable.class)
-    public static void exit(@Advice.Enter RocketMqSendState batch) {
-      if (batch != null) batch.restoreBatch();
+    public static void exit(
+        @Advice.Enter RocketMqSendState batch, @Advice.Thrown Throwable failure) {
+      if (batch != null) {
+        batch.finishBatch(failure == null);
+      }
     }
   }
 
