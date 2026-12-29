@@ -11,6 +11,7 @@ import static java.util.Collections.singleton;
 import static java.util.Collections.singletonList;
 import static java.util.concurrent.Executors.newFixedThreadPool;
 import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.apache.rocketmq.client.apis.consumer.ConsumeResult.SUCCESS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -39,7 +40,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.stream.Stream;
 import org.apache.rocketmq.client.apis.ClientConfiguration;
-import org.apache.rocketmq.client.apis.consumer.ConsumeResult;
 import org.apache.rocketmq.client.apis.consumer.MessageListener;
 import org.apache.rocketmq.client.apis.message.Message;
 import org.apache.rocketmq.client.java.impl.consumer.ReceiveMessageResult;
@@ -55,6 +55,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 @WithConfig(key = DATA_STREAMS_ENABLED, value = "true")
 class RocketMq5DataStreamsForkedTest extends AbstractInstrumentationTest {
+  private static final String ENDPOINT = "127.0.0.1:8081";
+  private static final double DDSKETCH_RELATIVE_ERROR = 0.01;
   private static final int TIMEOUT_SECONDS = 5;
 
   @BeforeAll
@@ -74,7 +76,7 @@ class RocketMq5DataStreamsForkedTest extends AbstractInstrumentationTest {
           ProducerSettings settings =
               new ProducerSettings(
                   "producer",
-                  new Endpoints("127.0.0.1:8081"),
+                  new Endpoints(ENDPOINT),
                   null,
                   Duration.ofSeconds(1),
                   singleton(topic));
@@ -115,7 +117,7 @@ class RocketMq5DataStreamsForkedTest extends AbstractInstrumentationTest {
             .addProperty("application", "value")
             .build();
     assertFalse(message.getProperties().containsKey(PROPAGATION_KEY_BASE64));
-    Endpoints endpoints = new Endpoints("127.0.0.1:8081");
+    Endpoints endpoints = new Endpoints(ENDPOINT);
     ProducerSettings settings =
         new ProducerSettings("producer", endpoints, null, Duration.ofSeconds(1), singleton(topic));
     PublishingMessageImpl publishing = new PublishingMessageImpl(message, settings, false);
@@ -142,7 +144,7 @@ class RocketMq5DataStreamsForkedTest extends AbstractInstrumentationTest {
             singletonList(view));
     new ReceiveSpanFinishingCallback(request, Timer.start(), simple).onSuccess(result);
     if (!simple) {
-      assertEquals(ConsumeResult.SUCCESS, pushListener().consume(view));
+      assertEquals(SUCCESS, pushListener().consume(view));
     }
 
     new PollingConditions(TIMEOUT_SECONDS)
@@ -157,12 +159,13 @@ class RocketMq5DataStreamsForkedTest extends AbstractInstrumentationTest {
           assertEquals(sent.getHash(), received.getParentHash());
           assertEquals("group:stock", received.getTags().getGroup());
           assertTrue(received.getEdgeLatency().getMinValue() >= 0);
-          assertEquals(size, sent.getPayloadSize().getMinValue(), size * 0.01);
-          assertEquals(size, received.getPayloadSize().getMinValue(), size * 0.01);
+          assertEquals(size, sent.getPayloadSize().getMinValue(), size * DDSKETCH_RELATIVE_ERROR);
+          assertEquals(
+              size, received.getPayloadSize().getMinValue(), size * DDSKETCH_RELATIVE_ERROR);
         });
   }
 
-  // Exercise the instrumented package-private SDK constructor without starting a network client.
+  /** Exercise the instrumented SDK constructor without starting a network client. */
   private static MessageListener pushListener() throws Exception {
     Class<?> type = Class.forName("org.apache.rocketmq.client.java.impl.consumer.PushConsumerImpl");
     Constructor<?> constructor =
@@ -175,9 +178,8 @@ class RocketMq5DataStreamsForkedTest extends AbstractInstrumentationTest {
             int.class,
             int.class);
     constructor.setAccessible(true);
-    ClientConfiguration config =
-        ClientConfiguration.newBuilder().setEndpoints("127.0.0.1:8081").build();
-    MessageListener listener = m -> ConsumeResult.SUCCESS;
+    ClientConfiguration config = ClientConfiguration.newBuilder().setEndpoints(ENDPOINT).build();
+    MessageListener listener = m -> SUCCESS;
     Object consumer = constructor.newInstance(config, "stock", emptyMap(), listener, 16, 1024, 1);
     Field field = type.getDeclaredField("messageListener");
     field.setAccessible(true);

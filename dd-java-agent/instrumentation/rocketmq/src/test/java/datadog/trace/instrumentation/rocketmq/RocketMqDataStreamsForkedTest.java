@@ -2,10 +2,13 @@ package datadog.trace.instrumentation.rocketmq;
 
 import static datadog.trace.api.config.GeneralConfig.DATA_STREAMS_ENABLED;
 import static datadog.trace.api.datastreams.PathwayContext.PROPAGATION_KEY_BASE64;
+import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activateSpan;
+import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.startSpan;
 import static datadog.trace.instrumentation.rocketmq.RocketMqDecorator.CONSUMER_DECORATE;
 import static datadog.trace.instrumentation.rocketmq.RocketMqDecorator.PRODUCER_DECORATE;
 import static java.util.Arrays.asList;
 import static java.util.Collections.singletonMap;
+import static org.apache.rocketmq.common.message.MessageAccessor.setProperties;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -32,7 +35,6 @@ import org.apache.rocketmq.client.hook.ConsumeMessageContext;
 import org.apache.rocketmq.client.hook.SendMessageContext;
 import org.apache.rocketmq.client.producer.DefaultMQProducer;
 import org.apache.rocketmq.common.message.Message;
-import org.apache.rocketmq.common.message.MessageAccessor;
 import org.apache.rocketmq.common.message.MessageBatch;
 import org.apache.rocketmq.common.message.MessageDecoder;
 import org.apache.rocketmq.common.message.MessageExt;
@@ -41,6 +43,7 @@ import org.junit.jupiter.api.Test;
 
 @WithConfig(key = DATA_STREAMS_ENABLED, value = "true")
 class RocketMqDataStreamsForkedTest extends AbstractInstrumentationTest {
+  private static final double DDSKETCH_RELATIVE_ERROR = 0.01;
   private static final int TIMEOUT_SECONDS = 5;
 
   @BeforeAll
@@ -50,7 +53,7 @@ class RocketMqDataStreamsForkedTest extends AbstractInstrumentationTest {
 
   @Test
   void preservesOriginalSizeAndPathwayAcrossRetries() throws Exception {
-    int size = 8192;
+    int size = 8 << 10;
     Message message = new Message("compressed", new byte[size]);
     RocketMqSendState state = RocketMqSendState.enter(message);
     MessageExt received = new MessageExt();
@@ -62,7 +65,7 @@ class RocketMqDataStreamsForkedTest extends AbstractInstrumentationTest {
       assertNull(RocketMqSendState.enter(message));
       send(message);
       assertEquals(pathway, message.getProperty(PROPAGATION_KEY_BASE64));
-      MessageAccessor.setProperties(received, new HashMap<>(message.getProperties()));
+      setProperties(received, new HashMap<>(message.getProperties()));
     } finally {
       state.close();
     }
@@ -73,20 +76,29 @@ class RocketMqDataStreamsForkedTest extends AbstractInstrumentationTest {
     orphan.setBody(new byte[12]);
     orphan.setTopic("compressed");
     orphan.setBornTimestamp(System.currentTimeMillis() - 2000);
-    consume(received, orphan);
+    MessageExt other = new MessageExt();
+    other.setTopic("upstream");
+    other.setBody(new byte[16]);
+    send(other);
+    other.setTopic("compressed");
+    consume(received, orphan, other);
     new PollingConditions(TIMEOUT_SECONDS)
         .eventually(() -> {
           assertEquals(1, count("compressed", "out"));
-          assertEquals(2, count("compressed", "in"));
+          assertEquals(3, count("compressed", "in"));
+          long upstreamHash = groups("upstream", "out").findFirst().get().getHash();
+          assertNotEquals(0, upstreamHash);
+          assertTrue(groups("compressed", "in").anyMatch(g -> g.getParentHash() == upstreamHash));
           StatsGroup produced = groups("compressed", "out").findFirst().get();
-          assertEquals(size, produced.getPayloadSize().getMaxValue(), size * 0.01);
+          assertEquals(
+              size, produced.getPayloadSize().getMaxValue(), size * DDSKETCH_RELATIVE_ERROR);
           assertNotEquals(0, produced.getHash());
           StatsGroup linked =
               groups("compressed", "in")
                   .filter(g -> g.getParentHash() == produced.getHash())
                   .findFirst()
                   .get();
-          assertEquals(size, linked.getPayloadSize().getMinValue(), size * 0.01);
+          assertEquals(size, linked.getPayloadSize().getMinValue(), size * DDSKETCH_RELATIVE_ERROR);
           StatsGroup orphaned =
               groups("compressed", "in").filter(g -> g.getParentHash() == 0).findFirst().get();
           assertTrue(orphaned.getEdgeLatency().getMinValue() > 1);
@@ -101,9 +113,16 @@ class RocketMqDataStreamsForkedTest extends AbstractInstrumentationTest {
     batch.setAccessible(true);
     DefaultMQProducer producer = new DefaultMQProducer("producer");
     Message invalid = new Message("other", new byte[12]);
-    MessageAccessor.setProperties(invalid, singletonMap(PROPAGATION_KEY_BASE64, "original"));
-    assertThrows(
-        InvocationTargetException.class, () -> batch.invoke(producer, asList(first, invalid)));
+    setProperties(invalid, singletonMap(PROPAGATION_KEY_BASE64, "original"));
+    AgentSpan parent = startSpan("test", "parent");
+    try (ContextScope ignored = activateSpan(parent)) {
+      long before = parent.spanContext().getPathwayContext().getHash();
+      assertThrows(
+          InvocationTargetException.class, () -> batch.invoke(producer, asList(first, invalid)));
+      assertEquals(before, parent.spanContext().getPathwayContext().getHash());
+    } finally {
+      parent.finish();
+    }
     assertNull(first.getProperty(PROPAGATION_KEY_BASE64));
     assertEquals("original", invalid.getProperty(PROPAGATION_KEY_BASE64));
 
@@ -115,6 +134,8 @@ class RocketMqDataStreamsForkedTest extends AbstractInstrumentationTest {
     }
     assertNull(first.getProperty(PROPAGATION_KEY_BASE64));
     assertNull(second.getProperty(PROPAGATION_KEY_BASE64));
+    // A second, standalone encode must not record another send.
+    envelope.encode();
     send(envelope);
     new PollingConditions(TIMEOUT_SECONDS)
         .eventually(() -> assertEquals(2, count("orders", "out")));

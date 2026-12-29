@@ -4,6 +4,7 @@ import static datadog.trace.api.datastreams.DataStreamsTags.Direction.OUTBOUND;
 import static datadog.trace.api.datastreams.PathwayContext.PROPAGATION_KEY_BASE64;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activeSpan;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.traceConfig;
+import static datadog.trace.instrumentation.rocketmq.RocketMqDecorator.ROCKETMQ;
 
 import datadog.trace.api.datastreams.AgentDataStreamsMonitoring;
 import datadog.trace.api.datastreams.DataStreamsContext;
@@ -12,7 +13,6 @@ import datadog.trace.api.datastreams.PathwayContext;
 import datadog.trace.api.datastreams.StatsPoint;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import datadog.trace.bootstrap.instrumentation.api.AgentTracer;
-import java.util.Collection;
 import org.apache.rocketmq.common.message.Message;
 import org.apache.rocketmq.common.message.MessageAccessor;
 import org.apache.rocketmq.common.message.MessageBatch;
@@ -76,7 +76,7 @@ public final class RocketMqSendState {
 
   private static DataStreamsContext outbound(Message message, int size) {
     return DataStreamsContext.create(
-        DataStreamsTags.create(RocketMqDecorator.ROCKETMQ, OUTBOUND, message.getTopic()), 0, size);
+        DataStreamsTags.create(ROCKETMQ, OUTBOUND, message.getTopic()), 0, size);
   }
 
   static DataStreamsContext checkpoint(Message message) {
@@ -95,10 +95,7 @@ public final class RocketMqSendState {
   }
 
   /** The individual properties are already serialized by the time the send hook sees a batch. */
-  public static RocketMqSendState injectBatch(Collection<Message> messages) {
-    if (!traceConfig().isDataStreamsEnabled() || messages == null || messages.isEmpty()) {
-      return null;
-    }
+  public static RocketMqSendState injectBatch(MessageBatch messages) {
     AgentDataStreamsMonitoring monitoring = AgentTracer.get().getDataStreamsMonitoring();
     AgentSpan span = activeSpan();
     RocketMqSendState head = null;
@@ -107,14 +104,14 @@ public final class RocketMqSendState {
       DataStreamsTags tags = null;
       for (Message message : messages) {
         if (tags == null) {
-          tags = DataStreamsTags.create(RocketMqDecorator.ROCKETMQ, OUTBOUND, message.getTopic());
+          tags = DataStreamsTags.create(ROCKETMQ, OUTBOUND, message.getTopic());
         }
         RocketMqSendState state = new RocketMqSendState(head, message);
         PathwayContext pathway =
             span == null ? monitoring.newPathwayContext() : span.spanContext().getPathwayContext();
         DataStreamsContext dsm = DataStreamsContext.create(tags, 0, state.size);
         String encoded;
-        // Wait for the SDK to validate and encode the batch before reporting its points.
+        // Wait for the SDK to encode the batch before reporting its points.
         synchronized (pathway) {
           pathway.setCheckpoint(dsm, point -> state.pending = point);
           encoded = pathway.encode();
