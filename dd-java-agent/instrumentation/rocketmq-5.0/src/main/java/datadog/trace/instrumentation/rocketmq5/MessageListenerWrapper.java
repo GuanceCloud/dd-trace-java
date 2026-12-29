@@ -14,14 +14,15 @@ import org.apache.rocketmq.client.apis.message.MessageView;
 
 public class MessageListenerWrapper implements MessageListener {
   private final MessageListener delegator;
+  private final String group;
 
-  public MessageListenerWrapper(MessageListener delegator) {
+  public MessageListenerWrapper(MessageListener delegator, String group) {
+    this.group = group;
     this.delegator = delegator;
   }
 
   @Override
   public ConsumeResult consume(MessageView messageView) {
-    // todo  start span and end
     AgentSpanContext parentContext = extractContextAndGetSpanContext(messageView, GetterView);
 
     AgentSpan span;
@@ -39,6 +40,7 @@ public class MessageListenerWrapper implements MessageListener {
     span.setTag("message_group", messageView.getMessageGroup());
     ContextScope scope = activateSpan(span);
     try {
+      RocketMqDataStreams.consume(span, messageView, group);
       return delegator.consume(messageView);
     } catch (Throwable throwable) {
       span.addThrowable(throwable);

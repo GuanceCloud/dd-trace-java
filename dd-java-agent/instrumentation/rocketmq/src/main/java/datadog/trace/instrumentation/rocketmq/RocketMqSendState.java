@@ -1,0 +1,122 @@
+package datadog.trace.instrumentation.rocketmq;
+
+import static datadog.trace.api.datastreams.DataStreamsTags.Direction.OUTBOUND;
+import static datadog.trace.api.datastreams.PathwayContext.PROPAGATION_KEY_BASE64;
+import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activeSpan;
+import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.traceConfig;
+
+import datadog.trace.api.datastreams.AgentDataStreamsMonitoring;
+import datadog.trace.api.datastreams.DataStreamsContext;
+import datadog.trace.api.datastreams.DataStreamsTags;
+import datadog.trace.api.datastreams.PathwayContext;
+import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
+import datadog.trace.bootstrap.instrumentation.api.AgentTracer;
+import java.util.Collection;
+import org.apache.rocketmq.common.message.Message;
+import org.apache.rocketmq.common.message.MessageAccessor;
+import org.apache.rocketmq.common.message.MessageBatch;
+
+/** The synchronous SDK send loop owns compression and retries, even for async sends. */
+public final class RocketMqSendState {
+  private static final ThreadLocal<RocketMqSendState> CURRENT = new ThreadLocal<>();
+  private final RocketMqSendState previous;
+  private final Message message;
+  private final int size;
+  private final String original;
+  private boolean recorded;
+
+  private RocketMqSendState(RocketMqSendState previous, Message message) {
+    this.previous = previous;
+    this.message = message;
+    size = bodySize(message);
+    original = message.getProperty(PROPAGATION_KEY_BASE64);
+  }
+
+  public static RocketMqSendState enter(Message message) {
+    if (!traceConfig().isDataStreamsEnabled()
+        || message == null
+        || message instanceof MessageBatch) {
+      return null;
+    }
+    RocketMqSendState current = CURRENT.get();
+    // sendDefaultImpl calls sendKernelImpl once per attempt. Explicit queues skip sendDefaultImpl.
+    if (current != null && current.message == message) {
+      return null;
+    }
+    RocketMqSendState state = new RocketMqSendState(current, message);
+    CURRENT.set(state);
+    return state;
+  }
+
+  public void close() {
+    if (previous == null) {
+      CURRENT.remove();
+    } else {
+      CURRENT.set(previous);
+    }
+    if (recorded) restore();
+  }
+
+  private void restore() {
+    if (original == null) {
+      MessageAccessor.clearProperty(message, PROPAGATION_KEY_BASE64);
+    } else {
+      MessageAccessor.putProperty(message, PROPAGATION_KEY_BASE64, original);
+    }
+  }
+
+  static int bodySize(Message message) {
+    byte[] body = message.getBody();
+    return body == null ? 0 : body.length;
+  }
+
+  private static DataStreamsContext outbound(Message message, int size) {
+    return DataStreamsContext.create(
+        DataStreamsTags.create("rocketmq", OUTBOUND, message.getTopic()), 0, size);
+  }
+
+  static DataStreamsContext checkpoint(Message message) {
+    if (!traceConfig().isDataStreamsEnabled() || message instanceof MessageBatch) {
+      return null;
+    }
+    RocketMqSendState state = CURRENT.get();
+    if (state == null || state.message != message) {
+      return outbound(message, bodySize(message));
+    }
+    if (state.recorded) {
+      return null;
+    }
+    state.recorded = true;
+    return outbound(message, state.size);
+  }
+
+  /** The individual properties are already serialized by the time the send hook sees a batch. */
+  public static RocketMqSendState injectBatch(Collection<Message> messages) {
+    if (!traceConfig().isDataStreamsEnabled() || messages == null || messages.isEmpty()) {
+      return null;
+    }
+    AgentDataStreamsMonitoring monitoring = AgentTracer.get().getDataStreamsMonitoring();
+    AgentSpan span = activeSpan();
+    RocketMqSendState head = null;
+    try {
+      for (Message message : messages) {
+        head = new RocketMqSendState(head, message);
+        PathwayContext pathway =
+            span == null ? monitoring.newPathwayContext() : span.spanContext().getPathwayContext();
+        pathway.setCheckpoint(outbound(message, head.size), monitoring::add);
+        String encoded = pathway.encode();
+        if (encoded != null) MessageAccessor.putProperty(message, PROPAGATION_KEY_BASE64, encoded);
+      }
+    } catch (Throwable ignored) {
+      // Return the partial list so the exit advice can still restore the application messages.
+    }
+    return head;
+  }
+
+  /** Restore in reverse order, including when a batch contains the same instance twice. */
+  public void restoreBatch() {
+    for (RocketMqSendState state = this; state != null; state = state.previous) {
+      state.restore();
+    }
+  }
+}

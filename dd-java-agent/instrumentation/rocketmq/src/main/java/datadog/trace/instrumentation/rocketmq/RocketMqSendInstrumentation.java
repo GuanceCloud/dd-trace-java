@@ -10,6 +10,7 @@ import datadog.trace.agent.tooling.Instrumenter;
 import datadog.trace.agent.tooling.InstrumenterModule;
 import datadog.trace.bootstrap.InstrumentationContext;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
+import java.util.Collection;
 import java.util.Map;
 import net.bytebuddy.asm.Advice;
 import net.bytebuddy.description.type.TypeDescription;
@@ -17,6 +18,7 @@ import net.bytebuddy.matcher.ElementMatcher;
 import org.apache.rocketmq.client.hook.SendMessageContext;
 import org.apache.rocketmq.client.impl.producer.DefaultMQProducerImpl;
 import org.apache.rocketmq.client.producer.DefaultMQProducer;
+import org.apache.rocketmq.common.message.Message;
 
 @AutoService(InstrumenterModule.class)
 public class RocketMqSendInstrumentation extends InstrumenterModule.Tracing
@@ -45,22 +47,25 @@ public class RocketMqSendInstrumentation extends InstrumenterModule.Tracing
   }
 
   @Override
-  public String[] helperClassNames() {
-    return new String[] {
-      packageName + ".RocketMqHook",
-      packageName + ".TracingSendMessageHookImpl",
-      packageName + ".TracingConsumeMessageHookImpl",
-      packageName + ".RocketMqDecorator",
-      packageName + ".TextMapExtractAdapter",
-      packageName + ".TextMapInjectAdapter",
-    };
-  }
-
-  @Override
   public void methodAdvice(MethodTransformer transformation) {
     transformation.applyAdvice(
         isMethod().and(named("start")).and(takesArguments(0)),
         RocketMqSendInstrumentation.class.getName() + "$AdviceStart");
+    transformation.applyAdvice(
+        named("batch").and(takesArguments(Collection.class)),
+        RocketMqSendInstrumentation.class.getName() + "$BatchAdvice");
+  }
+
+  public static class BatchAdvice {
+    @Advice.OnMethodEnter(suppress = Throwable.class)
+    public static RocketMqSendState enter(@Advice.Argument(0) Collection<Message> messages) {
+      return RocketMqSendState.injectBatch(messages);
+    }
+
+    @Advice.OnMethodExit(onThrowable = Throwable.class, suppress = Throwable.class)
+    public static void exit(@Advice.Enter RocketMqSendState batch) {
+      if (batch != null) batch.restoreBatch();
+    }
   }
 
   public static class AdviceStart {

@@ -1,59 +1,45 @@
 package datadog.trace.instrumentation.rocketmq5;
 
 import static datadog.trace.agent.tooling.bytebuddy.matcher.NameMatchers.named;
-import static net.bytebuddy.matcher.ElementMatchers.*;
+import static net.bytebuddy.matcher.ElementMatchers.isConstructor;
+import static net.bytebuddy.matcher.ElementMatchers.takesArgument;
 
 import com.google.auto.service.AutoService;
 import datadog.trace.agent.tooling.Instrumenter;
 import datadog.trace.agent.tooling.InstrumenterModule;
 import net.bytebuddy.asm.Advice;
-import net.bytebuddy.description.type.TypeDescription;
-import net.bytebuddy.matcher.ElementMatcher;
 import org.apache.rocketmq.client.apis.consumer.MessageListener;
 
 @AutoService(InstrumenterModule.class)
 public class ConsumeServiceInstrumentation extends InstrumenterModule.Tracing
-    implements Instrumenter.ForTypeHierarchy, Instrumenter.HasMethodAdvice{
+    implements Instrumenter.ForSingleType, Instrumenter.HasMethodAdvice {
   public ConsumeServiceInstrumentation() {
     super("rocketmq-5.0");
   }
 
   @Override
-  public String hierarchyMarkerType() {
-    return ("org.apache.rocketmq.client.java.impl.consumer.ConsumeService");
+  public String instrumentedType() {
+    return "org.apache.rocketmq.client.java.impl.consumer.PushConsumerImpl";
   }
 
   @Override
-  public ElementMatcher<TypeDescription> hierarchyMatcher() {
-    return named(hierarchyMarkerType());
-  }
-  @Override
-  public String[] helperClassNames() {
-    return new String[]{
-        packageName + ".ReceiveSpanFinishingCallback",
-        packageName + ".MessageListenerWrapper",
-        packageName + ".MessageMapSetter",
-        packageName + ".MessageViewGetter",
-        packageName + ".SendSpanFinishingCallback",
-        packageName + ".Timer",
-    };
-  }
-  @Override
   public void methodAdvice(MethodTransformer transformation) {
-  transformation.applyAdvice(
-      isConstructor()
-          .and(isPublic()
-          .and(takesArgument(1, named("org.apache.rocketmq.client.apis.consumer.MessageListener")))),
-      ConsumeServiceInstrumentation.class.getName() + "$ConstructorAdvice");
+    transformation.applyAdvice(
+        isConstructor()
+            .and(takesArgument(1, String.class))
+            .and(
+                takesArgument(
+                    3, named("org.apache.rocketmq.client.apis.consumer.MessageListener"))),
+        ConsumeServiceInstrumentation.class.getName() + "$ConstructorAdvice");
   }
 
   public static class ConstructorAdvice {
     @Advice.OnMethodEnter(suppress = Throwable.class)
     public static void onEnter(
-        @Advice.Argument(value = 1, readOnly = false) MessageListener messageListener) {
-      // Replace messageListener by wrapper.
-      if (!(messageListener instanceof MessageListenerWrapper)) {
-        messageListener = new MessageListenerWrapper(messageListener);
+        @Advice.Argument(1) String group,
+        @Advice.Argument(value = 3, readOnly = false) MessageListener messageListener) {
+      if (messageListener != null && !(messageListener instanceof MessageListenerWrapper)) {
+        messageListener = new MessageListenerWrapper(messageListener, group);
       }
     }
   }

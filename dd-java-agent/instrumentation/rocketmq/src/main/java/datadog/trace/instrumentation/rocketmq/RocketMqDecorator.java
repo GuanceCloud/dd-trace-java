@@ -1,24 +1,32 @@
 package datadog.trace.instrumentation.rocketmq;
 
 import static datadog.context.propagation.Propagators.defaultPropagator;
+import static datadog.trace.api.datastreams.DataStreamsTags.Direction.INBOUND;
 import static datadog.trace.bootstrap.instrumentation.api.AgentPropagation.extractContextAndGetSpanContext;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activateSpan;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.startSpan;
+import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.traceConfig;
 import static datadog.trace.bootstrap.instrumentation.api.Java8BytecodeBridge.spanFromScope;
 import static datadog.trace.instrumentation.rocketmq.TextMapExtractAdapter.GETTER;
 import static datadog.trace.instrumentation.rocketmq.TextMapInjectAdapter.SETTER;
 
 import datadog.context.ContextScope;
 import datadog.trace.api.Config;
+import datadog.trace.api.datastreams.AgentDataStreamsMonitoring;
+import datadog.trace.api.datastreams.DataStreamsContext;
+import datadog.trace.api.datastreams.DataStreamsTags;
+import datadog.trace.api.datastreams.PathwayContext;
 import datadog.trace.api.naming.SpanNaming;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpanContext;
+import datadog.trace.bootstrap.instrumentation.api.AgentTracer;
 import datadog.trace.bootstrap.instrumentation.api.InternalSpanTypes;
 import datadog.trace.bootstrap.instrumentation.api.Tags;
 import datadog.trace.bootstrap.instrumentation.api.UTF8BytesString;
 import datadog.trace.bootstrap.instrumentation.decorator.ClientDecorator;
 import java.lang.reflect.Method;
 import java.net.SocketAddress;
+import java.util.List;
 import java.util.function.Supplier;
 import org.apache.rocketmq.client.hook.ConsumeMessageContext;
 import org.apache.rocketmq.client.hook.SendMessageContext;
@@ -137,12 +145,49 @@ public class RocketMqDecorator extends ClientDecorator {
       span.setTag(MESSAGING_ROCKETMQ_BROKER_ADDRESS, getBrokerHost(storeHost));
     }
     afterStart(span);
+    if (traceConfig().isDataStreamsEnabled()) {
+      checkpointBatch(context, span, parentContext);
+    }
     ContextScope scope = activateSpan(span);
     if (log.isDebugEnabled()) {
       log.debug("consumer span start topic:{}", ext.getTopic());
     }
 
     return scope;
+  }
+
+  private void checkpointBatch(
+      ConsumeMessageContext context, AgentSpan span, AgentSpanContext parentContext) {
+    AgentDataStreamsMonitoring monitoring = AgentTracer.get().getDataStreamsMonitoring();
+    List<MessageExt> messages = context.getMsgList();
+    // Only the first record owns the consumer span. Keep other records' pathways independent.
+    for (int i = 0; i < messages.size(); i++) {
+      try {
+        MessageExt message = messages.get(i);
+        DataStreamsContext dsm = inbound(message, context.getConsumerGroup());
+        if (i == 0) {
+          if (ignore && parentContext != null && parentContext.getPathwayContext() != null) {
+            span.spanContext().mergePathwayContext(parentContext.getPathwayContext());
+          }
+          monitoring.setCheckpoint(span, dsm);
+        } else {
+          AgentSpanContext parent = extractContextAndGetSpanContext(message, GETTER);
+          PathwayContext pathway = parent == null ? null : parent.getPathwayContext();
+          if (pathway == null) pathway = monitoring.newPathwayContext();
+          pathway.setCheckpoint(dsm, monitoring::add);
+        }
+      } catch (Throwable failure) {
+        log.debug("Unable to checkpoint RocketMQ delivery", failure);
+      }
+    }
+  }
+
+  private static DataStreamsContext inbound(MessageExt message, String group) {
+    long born = message.getBornTimestamp();
+    return DataStreamsContext.create(
+        DataStreamsTags.createWithGroup(ROCKETMQ, INBOUND, message.getTopic(), group),
+        born > 0 && born <= System.currentTimeMillis() ? born : 0,
+        RocketMqSendState.bodySize(message));
   }
 
   private static String getBrokerHost(SocketAddress storeHost) {
@@ -196,7 +241,8 @@ public class RocketMqDecorator extends ClientDecorator {
       span.setTag(MESSAGING_ROCKETMQ_BROKER_ADDRESS, brokerAddr);
     }
     afterStart(span);
-    defaultPropagator().inject(span, context, SETTER);
+    DataStreamsContext dsm = RocketMqSendState.checkpoint(message);
+    defaultPropagator().inject(dsm == null ? span : span.with(dsm), context, SETTER);
     // Send hooks can complete on a different thread. Keep only the span, never a thread scope.
 
     if (log.isDebugEnabled()) {

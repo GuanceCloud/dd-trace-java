@@ -7,7 +7,12 @@ muzzle {
     group = "org.apache.rocketmq"
     module = "rocketmq-client"
     versions = "[4.8.0,)"
-    assertInverse = true
+  }
+  // 4.8.0 is our test baseline. Earlier clients already have the hooks, but 4.0 lacks MessageBatch.
+  fail {
+    group = "org.apache.rocketmq"
+    module = "rocketmq-client"
+    versions = "(,4.1.0-incubating)"
   }
 }
 

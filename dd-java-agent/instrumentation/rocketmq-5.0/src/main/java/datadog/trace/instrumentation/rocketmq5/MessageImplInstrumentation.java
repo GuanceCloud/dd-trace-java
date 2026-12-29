@@ -40,17 +40,6 @@ public class MessageImplInstrumentation extends InstrumenterModule.Tracing
   }
 
   @Override
-  public String[] helperClassNames() {
-    return new String[] {
-      packageName + ".ReceiveSpanFinishingCallback",
-      packageName + ".MessageListenerWrapper",
-      packageName + ".MessageMapSetter",
-      packageName + ".MessageViewGetter",
-      packageName + ".SendSpanFinishingCallback",
-    };
-  }
-
-  @Override
   public void methodAdvice(MethodTransformer transformation) {
     transformation.applyAdvice(
         isMethod().and(named("build")).and(takesArguments(0)),
