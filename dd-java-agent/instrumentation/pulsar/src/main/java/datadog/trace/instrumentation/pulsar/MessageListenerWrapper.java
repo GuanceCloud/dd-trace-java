@@ -38,7 +38,10 @@ public class MessageListenerWrapper<T> implements MessageListener<T> {
         scope = start(parent, message);
         if (dsmEnabled) {
           PulsarDataStreams.consume(
-              spanFromScope(scope), message, consumer == null ? null : consumer.getSubscription());
+              spanFromScope(scope),
+              parent,
+              message,
+              consumer == null ? null : consumer.getSubscription());
         }
       }
     } catch (Throwable failure) {
@@ -77,14 +80,27 @@ public class MessageListenerWrapper<T> implements MessageListener<T> {
   }
 
   public void end(ContextScope scope, Throwable throwable) {
-    AgentSpan span = spanFromScope(scope);
+    // Cleanup runs in the application's finally block. Never mask its return value or error.
+    AgentSpan span = null;
     try {
+      span = spanFromScope(scope);
       if (throwable != null) {
         span.addThrowable(throwable);
       }
-    } finally {
+    } catch (Throwable ignored) {
+      // A user exception can itself throw while the tracer inspects it.
+    }
+    try {
       scope.close();
-      span.finish();
+    } catch (Throwable ignored) {
+      // Still finish the span if closing the scope failed.
+    }
+    if (span != null) {
+      try {
+        span.finish();
+      } catch (Throwable ignored) {
+        // Finishing is best effort.
+      }
     }
   }
 

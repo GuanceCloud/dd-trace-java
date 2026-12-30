@@ -54,7 +54,7 @@ public class ConsumerDecorator extends BaseDecorator {
       span.setTag(MESSAGING_ID, pr.getMessage().getMessageId());
       span.setServiceName(LOCAL_SERVICE_NAME);
       if (traceConfig().isDataStreamsEnabled()) {
-        PulsarDataStreams.consume(span, pr.getMessage(), subscription);
+        PulsarDataStreams.consume(span, parentContext, pr.getMessage(), subscription);
       }
     } finally {
       span.finish();

@@ -10,9 +10,9 @@ import datadog.trace.api.datastreams.AgentDataStreamsMonitoring;
 import datadog.trace.api.datastreams.DataStreamsContext;
 import datadog.trace.api.datastreams.DataStreamsTags;
 import datadog.trace.api.datastreams.PathwayContext;
-import datadog.trace.api.datastreams.StatsPoint;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import datadog.trace.bootstrap.instrumentation.api.AgentTracer;
+import datadog.trace.bootstrap.instrumentation.messaging.MessageCheckpoint;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -200,7 +200,7 @@ public final class RocketMqSendState {
   public static final class PreparedBatch {
     private final byte[] original;
     private final byte[] snapshot;
-    private final List<StatsPoint> points = new ArrayList<>();
+    private final List<MessageCheckpoint> points = new ArrayList<>();
     private final int maxChildBytes;
     private byte[] encoded;
     private boolean skipped;
@@ -225,8 +225,9 @@ public final class RocketMqSendState {
       envelope.setBody(encoded);
       if (!points.isEmpty()) {
         AgentDataStreamsMonitoring monitoring = AgentTracer.get().getDataStreamsMonitoring();
-        for (StatsPoint point : points) {
-          monitoring.add(point);
+        long envelopeBytes = MessageCheckpoint.headerBytes(envelope.getProperties());
+        for (MessageCheckpoint point : points) {
+          point.submit(monitoring, null, envelopeBytes);
         }
         points.clear();
       }
@@ -264,13 +265,15 @@ public final class RocketMqSendState {
         RocketMqSendState state = new RocketMqSendState(head, message);
         PathwayContext pathway = parent == null ? monitoring.newPathwayContext() : parent.fork();
         DataStreamsContext dsm = DataStreamsContext.create(tags, 0, state.size);
-        pathway.setCheckpoint(dsm, batch.points::add);
-        String encoded = pathway.encode();
+        MessageCheckpoint point = new MessageCheckpoint();
+        String encoded = point.encode(pathway, dsm);
         if (encoded == null) {
           return null;
         }
         head = state;
         state.putPathway(encoded);
+        point.setRecordHeaders(message.getProperties());
+        batch.points.add(point);
       }
       batch.encoded = messages.encode();
       return batch.encoded.length <= limit ? batch : null;

@@ -28,6 +28,7 @@ import datadog.trace.bootstrap.instrumentation.api.InternalSpanTypes;
 import datadog.trace.bootstrap.instrumentation.api.Tags;
 import datadog.trace.bootstrap.instrumentation.api.UTF8BytesString;
 import datadog.trace.bootstrap.instrumentation.decorator.ClientDecorator;
+import datadog.trace.bootstrap.instrumentation.messaging.MessageCheckpoint;
 import java.lang.reflect.Method;
 import java.net.SocketAddress;
 import java.util.List;
@@ -204,7 +205,8 @@ public class RocketMqDecorator extends ClientDecorator {
     return DataStreamsContext.create(
         tags,
         born > 0 && born <= System.currentTimeMillis() ? born : 0,
-        RocketMqSendState.bodySize(message));
+        RocketMqSendState.bodySize(message)
+            + MessageCheckpoint.headerBytes(message.getProperties()));
   }
 
   private static String getBrokerHost(SocketAddress storeHost) {
@@ -264,13 +266,11 @@ public class RocketMqDecorator extends ClientDecorator {
       if (dsm != null) {
         PathwayContext pathway = span.spanContext().getPathwayContext();
         AgentDataStreamsMonitoring monitoring = AgentTracer.get().getDataStreamsMonitoring();
-        String encoded;
-        synchronized (pathway) {
-          monitoring.setCheckpoint(span, dsm);
-          encoded = pathway.encode();
-        }
+        MessageCheckpoint point = new MessageCheckpoint();
+        String encoded = point.encode(pathway, dsm);
         if (encoded != null) {
           RocketMqSendState.inject(message, encoded);
+          point.submit(monitoring, span, MessageCheckpoint.headerBytes(message.getProperties()));
         }
       }
     } catch (Throwable failure) {

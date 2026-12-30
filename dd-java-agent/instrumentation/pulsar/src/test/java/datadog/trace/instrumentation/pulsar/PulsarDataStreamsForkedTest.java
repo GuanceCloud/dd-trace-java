@@ -2,6 +2,7 @@ package datadog.trace.instrumentation.pulsar;
 
 import static datadog.trace.api.DDTags.ANALYTICS_SAMPLE_RATE;
 import static datadog.trace.api.config.GeneralConfig.DATA_STREAMS_ENABLED;
+import static datadog.trace.api.config.TracerConfig.TRACE_PROPAGATION_BEHAVIOR_EXTRACT;
 import static datadog.trace.api.datastreams.PathwayContext.PROPAGATION_KEY_BASE64;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activeSpan;
 import static java.util.Arrays.asList;
@@ -24,6 +25,7 @@ import datadog.trace.test.junit.utils.config.WithConfig;
 import datadog.trace.test.util.PollingConditions;
 import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
@@ -32,11 +34,13 @@ import org.apache.pulsar.client.api.Consumer;
 import org.apache.pulsar.client.api.Message;
 import org.apache.pulsar.client.api.Messages;
 import org.apache.pulsar.client.api.Schema;
+import org.apache.pulsar.client.impl.BatchMessageIdImpl;
 import org.apache.pulsar.client.impl.ClientCnx;
 import org.apache.pulsar.client.impl.MessageIdImpl;
 import org.apache.pulsar.client.impl.MessageImpl;
 import org.apache.pulsar.client.impl.conf.ConsumerConfigurationData;
 import org.apache.pulsar.common.api.proto.MessageMetadata;
+import org.apache.pulsar.common.api.proto.SingleMessageMetadata;
 import org.apache.pulsar.shade.io.netty.buffer.Unpooled;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -115,6 +119,35 @@ class PulsarDataStreamsForkedTest extends AbstractInstrumentationTest {
   }
 
   @Test
+  void batchedDeliveryUsesRecordPropertiesInsteadOfOuterMetadata() {
+    String topic = "batched-record";
+    MessageMetadata outer =
+        new MessageMetadata().setNumMessagesInBatch(2).setPublishTime(System.currentTimeMillis());
+    outer.addProperty().setKey("outer").setValue("ignored");
+    SingleMessageMetadata record = new SingleMessageMetadata().setPayloadSize(12);
+    record.addProperty().setKey("租户").setValue("上海🌐");
+    MessageImpl<byte[]> message =
+        MessageImpl.create(
+            topic,
+            new BatchMessageIdImpl(1, 1, 0, 0),
+            outer,
+            record,
+            Unpooled.wrappedBuffer(new byte[12]),
+            Optional.empty(),
+            null,
+            Schema.BYTES,
+            0,
+            false,
+            0L);
+    assertEquals("上海🌐", message.getProperty("租户"));
+    new ConsumerData(BROKER, SUBSCRIPTION).observe(message);
+    // 12 body bytes + 6 key bytes + 10 value bytes.
+    new PollingConditions(TIMEOUT_SECONDS)
+        .eventually(() ->
+            assertEquals(28, group(topic, "in").getPayloadSize().getMinValue(), 28 * SKETCH_ERROR));
+  }
+
+  @Test
   void asyncBatchKeepsSeparatePathwaysAndSizes() {
     String first = "persistent://public/default/orders";
     String second = "persistent://public/default/payments";
@@ -138,8 +171,8 @@ class PulsarDataStreamsForkedTest extends AbstractInstrumentationTest {
     assertSame(batch, source.join());
     new PollingConditions(TIMEOUT_SECONDS)
         .eventually(() -> {
-          assertLinked(first, 128);
-          assertLinked(second, 1024);
+          assertLinked(first, messages.get(0));
+          assertLinked(second, messages.get(1));
         });
   }
 
@@ -228,8 +261,30 @@ class PulsarDataStreamsForkedTest extends AbstractInstrumentationTest {
               .allMatch(
                   p -> PROPAGATION_KEY_BASE64.equals(p.getKey()) && fresh.equals(p.getValue())));
       new ConsumerData(BROKER, SUBSCRIPTION).observe(received);
-      new PollingConditions(TIMEOUT_SECONDS).eventually(() -> assertLinked(topic, 32));
+      new PollingConditions(TIMEOUT_SECONDS).eventually(() -> assertLinked(topic, received));
     }
+  }
+
+  @Test
+  @WithConfig(key = TRACE_PROPAGATION_BEHAVIOR_EXTRACT, value = "restart")
+  void restartedTracePreservesReceivePathway() {
+    Message<byte[]> message = publish("restart", 64);
+    new ConsumerData(BROKER, SUBSCRIPTION).observe(message);
+    new PollingConditions(TIMEOUT_SECONDS).eventually(() -> assertLinked("restart", message));
+  }
+
+  @Test
+  @WithConfig(key = TRACE_PROPAGATION_BEHAVIOR_EXTRACT, value = "ignore")
+  void ignoredTracePreservesListenerAndForwardedPathways() {
+    Message<byte[]> message = publish("ignore", 64);
+    ConsumerConfigurationData<byte[]> config = new ConsumerConfigurationData<>();
+    config.setMessageListener((c, m) -> publish("forwarded", 64));
+    config.getMessageListener().received(consumer(), message);
+    new PollingConditions(TIMEOUT_SECONDS)
+        .eventually(() -> {
+          assertLinked("ignore", message);
+          assertEquals(group("ignore", "in").getHash(), group("forwarded", "out").getParentHash());
+        });
   }
 
   @Test
@@ -242,7 +297,30 @@ class PulsarDataStreamsForkedTest extends AbstractInstrumentationTest {
     consumer.observe(cancelled);
     cancelled.cancel(false);
     assertSame(message, consumer.observe(completedFuture(message)).join());
-    new PollingConditions(TIMEOUT_SECONDS).eventually(() -> assertLinked(topic, 256));
+    new PollingConditions(TIMEOUT_SECONDS).eventually(() -> assertLinked(topic, message));
+  }
+
+  @Test
+  void listenerKeepsBusinessFailureWhenExceptionInspectionFails() {
+    RuntimeException business =
+        new IllegalArgumentException("rejected") {
+          @Override
+          public Throwable getCause() {
+            throw new IllegalStateException("cannot inspect exception");
+          }
+        };
+    ConsumerConfigurationData<byte[]> config = new ConsumerConfigurationData<>();
+    config.setMessageListener((c, m) -> {
+      throw business;
+    });
+    Message<byte[]> orphan =
+        MessageImpl.create(new MessageMetadata(), ByteBuffer.allocate(12), Schema.BYTES, "error");
+    assertSame(
+        business,
+        assertThrows(
+            RuntimeException.class,
+            () -> config.getMessageListener().received(consumer(), orphan)));
+    assertNull(activeSpan());
   }
 
   @Test
@@ -286,6 +364,7 @@ class PulsarDataStreamsForkedTest extends AbstractInstrumentationTest {
   private static Message<byte[]> publish(String topic, int size) {
     MessageMetadata metadata = new MessageMetadata().setPublishTime(System.currentTimeMillis());
     metadata.addProperty().setKey("application").setValue("preserved");
+    metadata.addProperty().setKey("租户").setValue("北区🌐");
     metadata.addProperty().setKey(PROPAGATION_KEY_BASE64).setValue("stale");
     MessageImpl<byte[]> msg =
         MessageImpl.create(metadata, ByteBuffer.allocate(size), Schema.BYTES, topic);
@@ -308,7 +387,14 @@ class PulsarDataStreamsForkedTest extends AbstractInstrumentationTest {
     return received;
   }
 
-  private static void assertLinked(String topic, int size) {
+  private static void assertLinked(String topic, Message<byte[]> message) {
+    long size =
+        message.getData().length
+            + ((MessageImpl<?>) message)
+                .getMessageBuilder().getPropertiesList().stream()
+                    .mapToLong(
+                        kv -> (kv.getKey() + kv.getValue()).getBytes(StandardCharsets.UTF_8).length)
+                    .sum();
     StatsGroup outbound = group(topic, "out");
     StatsGroup inbound = group(topic, "in");
     assertNotEquals(0, outbound.getHash());

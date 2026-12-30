@@ -12,7 +12,9 @@ import datadog.trace.api.datastreams.DataStreamsTags;
 import datadog.trace.api.datastreams.PathwayContext;
 import datadog.trace.bootstrap.ContextStore;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
+import datadog.trace.bootstrap.instrumentation.api.AgentSpanContext;
 import datadog.trace.bootstrap.instrumentation.api.AgentTracer;
+import datadog.trace.bootstrap.instrumentation.messaging.MessageCheckpoint;
 import java.io.IOException;
 import org.apache.rocketmq.client.apis.message.Message;
 import org.apache.rocketmq.client.apis.message.MessageView;
@@ -47,14 +49,12 @@ public final class RocketMqDataStreams {
     DataStreamsTags tags =
         DataStreamsTags.createBounded(ROCKETMQ, OUTBOUND, message.getTopic(), null);
     DataStreamsContext dsm = DataStreamsContext.create(tags, 0, message.getBody().remaining());
-    String encoded;
-    // Concurrent sends can share the active span's pathway. Encode this checkpoint before the next.
-    synchronized (pathway) {
-      pathway.setCheckpoint(dsm, monitoring::add);
-      encoded = pathway.encode();
-    }
+    MessageCheckpoint point = new MessageCheckpoint();
+    String encoded = point.encode(pathway, dsm);
     if (encoded != null) {
       store.put(message, encoded);
+      point.submit(
+          monitoring, null, MessageCheckpoint.headerBytes(message.getProperties(), encoded));
     }
   }
 
@@ -69,11 +69,17 @@ public final class RocketMqDataStreams {
     return builder.putUserProperties(PROPAGATION_KEY_BASE64, encoded).build();
   }
 
-  public static void consume(AgentSpan span, MessageView message, String group) {
+  public static void consume(
+      AgentSpan span, AgentSpanContext extracted, MessageView message, String group) {
     if (!traceConfig().isDataStreamsEnabled()) {
       return;
     }
     try {
+      // RESTART and IGNORE discard the remote trace parent, but the message still carries DSM.
+      PathwayContext incoming = extracted == null ? null : extracted.getPathwayContext();
+      if (incoming != null && incoming.isStarted()) {
+        span.spanContext().setPathwayContext(incoming);
+      }
       DataStreamsTags tags =
           DataStreamsTags.createBounded(ROCKETMQ, INBOUND, message.getTopic(), group);
       long born = message.getBornTimestamp();
@@ -84,7 +90,8 @@ public final class RocketMqDataStreams {
               DataStreamsContext.create(
                   tags,
                   born > 0 && born <= System.currentTimeMillis() ? born : 0,
-                  message.getBody().remaining()));
+                  message.getBody().remaining()
+                      + MessageCheckpoint.headerBytes(message.getProperties())));
     } catch (Throwable failure) {
       LOG.debug("Unable to checkpoint RocketMQ delivery", failure);
     }

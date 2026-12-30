@@ -1,6 +1,7 @@
 package datadog.trace.instrumentation.rocketmq5;
 
 import static datadog.trace.api.config.GeneralConfig.DATA_STREAMS_ENABLED;
+import static datadog.trace.api.config.TracerConfig.TRACE_PROPAGATION_BEHAVIOR_EXTRACT;
 import static datadog.trace.api.datastreams.PathwayContext.PROPAGATION_KEY_BASE64;
 import static datadog.trace.bootstrap.instrumentation.api.AgentPropagation.extractContextAndGetSpanContext;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activateSpan;
@@ -39,6 +40,7 @@ import datadog.trace.test.util.PollingConditions;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.CyclicBarrier;
@@ -144,16 +146,31 @@ class RocketMq5DataStreamsForkedTest extends AbstractInstrumentationTest {
                 2, groups(topic, "out").mapToDouble(g -> g.getEdgeLatency().getCount()).sum()));
   }
 
+  @Test
+  @WithConfig(key = TRACE_PROPAGATION_BEHAVIOR_EXTRACT, value = "restart")
+  void restartedTracePreservesSimpleConsumerPathway() throws Exception {
+    checkDelivery(true, "restart");
+  }
+
+  @Test
+  @WithConfig(key = TRACE_PROPAGATION_BEHAVIOR_EXTRACT, value = "ignore")
+  void ignoredTracePreservesPushConsumerPathway() throws Exception {
+    checkDelivery(false, "ignore");
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
   void checkpointAtPublishAndDelivery(boolean simple) throws Exception {
+    checkDelivery(simple, simple ? "simple" : "push");
+  }
+
+  private static void checkDelivery(boolean simple, String topic) throws Exception {
     int size = 256;
-    String topic = simple ? "simple" : "push";
     Message message =
         new MessageBuilderImpl()
             .setTopic(topic)
             .setBody(new byte[size])
-            .addProperty("application", "value")
+            .addProperty("application", "库存🌐")
             .addProperty("DD-Pathway-Ctx-Base64", "previous")
             .build();
     assertFalse(message.getProperties().containsKey(PROPAGATION_KEY_BASE64));
@@ -166,7 +183,12 @@ class RocketMq5DataStreamsForkedTest extends AbstractInstrumentationTest {
     assertNotNull(encoded);
     assertEquals(
         encoded, publishing.toProtobuf().getUserPropertiesMap().get(PROPAGATION_KEY_BASE64));
-    assertEquals("value", wire.getUserPropertiesMap().get("application"));
+    assertEquals("库存🌐", wire.getUserPropertiesMap().get("application"));
+    long expected =
+        size
+            + wire.getUserPropertiesMap().entrySet().stream()
+                .mapToLong(e -> (e.getKey() + e.getValue()).getBytes(StandardCharsets.UTF_8).length)
+                .sum();
     assertFalse(wire.getUserPropertiesMap().containsKey("DD-Pathway-Ctx-Base64"));
     assertEquals("previous", message.getProperties().get("DD-Pathway-Ctx-Base64"));
     assertFalse(message.getProperties().containsKey(PROPAGATION_KEY_BASE64));
@@ -194,9 +216,12 @@ class RocketMq5DataStreamsForkedTest extends AbstractInstrumentationTest {
           assertEquals(sent.getHash(), received.getParentHash());
           assertEquals("group:stock", received.getTags().getGroup());
           assertTrue(received.getEdgeLatency().getMinValue() >= 0);
-          assertEquals(size, sent.getPayloadSize().getMinValue(), size * DDSKETCH_RELATIVE_ERROR);
           assertEquals(
-              size, received.getPayloadSize().getMinValue(), size * DDSKETCH_RELATIVE_ERROR);
+              expected, sent.getPayloadSize().getMinValue(), expected * DDSKETCH_RELATIVE_ERROR);
+          assertEquals(
+              expected,
+              received.getPayloadSize().getMinValue(),
+              expected * DDSKETCH_RELATIVE_ERROR);
         });
   }
 

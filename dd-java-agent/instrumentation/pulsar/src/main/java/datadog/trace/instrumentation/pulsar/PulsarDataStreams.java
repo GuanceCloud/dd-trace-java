@@ -10,7 +10,9 @@ import datadog.trace.api.datastreams.DataStreamsContext;
 import datadog.trace.api.datastreams.DataStreamsTags;
 import datadog.trace.api.datastreams.PathwayContext;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
+import datadog.trace.bootstrap.instrumentation.api.AgentSpanContext;
 import datadog.trace.bootstrap.instrumentation.api.AgentTracer;
+import datadog.trace.bootstrap.instrumentation.messaging.MessageCheckpoint;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import org.apache.pulsar.client.api.Message;
@@ -101,18 +103,27 @@ final class PulsarDataStreams {
       if (pathway == null) {
         return;
       }
-      String encoded;
-      // Sibling spans may share a pathway. Encode the hash belonging to this particular send.
-      synchronized (pathway) {
-        monitoring.setCheckpoint(span, dsm);
-        encoded = pathway.encode();
-      }
+      MessageCheckpoint point = new MessageCheckpoint();
+      String encoded = point.encode(pathway, dsm);
       if (encoded != null) {
         putPathway(metadata, encoded);
+        point.submit(monitoring, span, headerBytes(metadata));
       }
     } catch (Throwable error) {
       LOG.debug("Unable to checkpoint Pulsar send", error);
     }
+  }
+
+  // The properties map collapses duplicate keys. Count every entry in the encoded metadata.
+  private static long headerBytes(MessageMetadata metadata) {
+    long bytes = 0;
+    for (int i = 0; i < metadata.getPropertiesCount(); i++) {
+      KeyValue property = metadata.getPropertyAt(i);
+      bytes +=
+          MessageCheckpoint.utf8Bytes(property.getKey())
+              + MessageCheckpoint.utf8Bytes(property.getValue());
+    }
+    return bytes;
   }
 
   private static void putPathway(MessageMetadata metadata, String encoded) {
@@ -130,15 +141,28 @@ final class PulsarDataStreams {
     }
   }
 
-  static void consume(AgentSpan span, Message<?> message, String subscription) {
+  static void consume(
+      AgentSpan span, AgentSpanContext extracted, Message<?> message, String subscription) {
     try {
+      // RESTART and IGNORE discard the remote trace parent, but the message still carries DSM.
+      PathwayContext incoming = extracted == null ? null : extracted.getPathwayContext();
+      if (incoming != null && incoming.isStarted()) {
+        span.spanContext().setPathwayContext(incoming);
+      }
       DataStreamsTags tags =
           DataStreamsTags.createBounded(TYPE, INBOUND, message.getTopicName(), subscription);
       long published = message.getPublishTime();
       long start = published > 0 && published <= System.currentTimeMillis() ? published : 0;
+      // A batch shares the outer builder. The SDK exposes each record's own properties separately.
+      MessageMetadata metadata =
+          message instanceof MessageImpl ? ((MessageImpl<?>) message).getMessageBuilder() : null;
+      long headers =
+          metadata == null || metadata.hasNumMessagesInBatch()
+              ? MessageCheckpoint.headerBytes(message.getProperties())
+              : headerBytes(metadata);
       AgentTracer.get()
           .getDataStreamsMonitoring()
-          .setCheckpoint(span, DataStreamsContext.create(tags, start, message.size()));
+          .setCheckpoint(span, DataStreamsContext.create(tags, start, message.size() + headers));
     } catch (Throwable error) {
       LOG.debug("Unable to checkpoint Pulsar delivery", error);
     }

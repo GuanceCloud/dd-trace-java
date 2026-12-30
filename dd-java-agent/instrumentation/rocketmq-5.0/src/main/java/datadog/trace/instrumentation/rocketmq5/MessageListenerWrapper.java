@@ -40,7 +40,7 @@ public class MessageListenerWrapper implements MessageListener {
     span.setTag("message_group", messageView.getMessageGroup());
     ContextScope scope = activateSpan(span);
     try {
-      RocketMqDataStreams.consume(span, messageView, group);
+      RocketMqDataStreams.consume(span, parentContext, messageView, group);
       return delegator.consume(messageView);
     } catch (Throwable throwable) {
       span.addThrowable(throwable);

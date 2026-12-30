@@ -85,6 +85,7 @@ class RocketMqDataStreamsForkedTest extends AbstractInstrumentationTest {
   void preservesOriginalSizeAndPathwayAcrossRetries() throws Exception {
     int size = 8 << 10;
     Message message = new Message("compressed", new byte[size]);
+    message.putUserProperty("租户", "东区🌐");
     RocketMqSendState state = RocketMqSendState.enter(message);
     MessageExt received = new MessageExt();
     try {
@@ -100,6 +101,7 @@ class RocketMqDataStreamsForkedTest extends AbstractInstrumentationTest {
       state.close();
     }
     assertNull(message.getProperty(PROPAGATION_KEY_BASE64));
+    long expected = size + propertyBytes(received) - 2L * received.getProperties().size();
     received.setTopic("compressed");
     received.setBody(new byte[size]);
     MessageExt orphan = new MessageExt();
@@ -118,14 +120,17 @@ class RocketMqDataStreamsForkedTest extends AbstractInstrumentationTest {
           assertTrue(groups("compressed", "in").anyMatch(g -> g.getParentHash() == upstreamHash));
           StatsGroup produced = groups("compressed", "out").findFirst().get();
           assertEquals(
-              size, produced.getPayloadSize().getMaxValue(), size * DDSKETCH_RELATIVE_ERROR);
+              expected,
+              produced.getPayloadSize().getMaxValue(),
+              expected * DDSKETCH_RELATIVE_ERROR);
           assertNotEquals(0, produced.getHash());
           StatsGroup linked =
               groups("compressed", "in")
                   .filter(g -> g.getParentHash() == produced.getHash())
                   .findFirst()
                   .get();
-          assertEquals(size, linked.getPayloadSize().getMinValue(), size * DDSKETCH_RELATIVE_ERROR);
+          assertEquals(
+              expected, linked.getPayloadSize().getMinValue(), expected * DDSKETCH_RELATIVE_ERROR);
           StatsGroup orphaned =
               groups("compressed", "in").filter(g -> g.getParentHash() == 0).findFirst().get();
           assertTrue(orphaned.getEdgeLatency().getMinValue() > 1);
@@ -457,10 +462,12 @@ class RocketMqDataStreamsForkedTest extends AbstractInstrumentationTest {
 
     MQClientAPIImpl transport = connect(producer, "orders");
     List<byte[]> bodies = new ArrayList<>();
+    List<Integer> envelopeSizes = new ArrayList<>();
     when(transport.sendMessage(any(), any(), any(), any(), anyLong(), any(), any(), any()))
         .thenAnswer(invocation -> {
           MessageBatch sent = invocation.getArgument(2);
           bodies.add(sent.getBody());
+          envelopeSizes.add(propertyBytes(sent) - 2 * sent.getProperties().size());
           if (bodies.size() == 1) {
             throw new RemotingConnectException("retry");
           }
@@ -473,7 +480,13 @@ class RocketMqDataStreamsForkedTest extends AbstractInstrumentationTest {
     assertArrayEquals(bodies.get(0), bodies.get(1));
     List<Message> decoded = MessageDecoder.decodeMessages(ByteBuffer.wrap(bodies.get(0)));
     assertEquals(2, decoded.size());
+    long expected = 0;
     for (Message message : decoded) {
+      expected +=
+          message.getBody().length
+              + propertyBytes(message)
+              - 2L * message.getProperties().size()
+              + envelopeSizes.get(0);
       assertNotNull(message.getProperty(PROPAGATION_KEY_BASE64));
       assertNull(message.getProperty("DD-Pathway-Ctx-Base64"));
     }
@@ -484,6 +497,14 @@ class RocketMqDataStreamsForkedTest extends AbstractInstrumentationTest {
     MessageBatch.generateFromList(asList(first, second)).encode();
     new PollingConditions(TIMEOUT_SECONDS)
         .eventually(() -> assertEquals(2, count("orders", "out")));
+    assertEquals(
+        expected,
+        groups("orders", "out")
+            .mapToDouble(g ->
+                g.getPayloadSize().getMaxValue()
+                    + (g.getPayloadSize().getCount() == 2 ? g.getPayloadSize().getMinValue() : 0))
+            .sum(),
+        expected * DDSKETCH_RELATIVE_ERROR);
   }
 
   @Test
