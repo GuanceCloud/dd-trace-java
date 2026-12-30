@@ -52,6 +52,9 @@ public interface AgentSpanContext {
 
   PathwayContext getPathwayContext();
 
+  /** Attach a message's own pathway to this span before activation, replacing any inherited one. */
+  default void setPathwayContext(PathwayContext pathwayContext) {}
+
   default void mergePathwayContext(PathwayContext pathwayContext) {}
 
   default void setIntegrationName(CharSequence componentName) {}

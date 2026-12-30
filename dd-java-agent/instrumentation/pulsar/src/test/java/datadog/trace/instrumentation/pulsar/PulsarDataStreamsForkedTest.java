@@ -176,7 +176,8 @@ class PulsarDataStreamsForkedTest extends AbstractInstrumentationTest {
       assertTrue(
           wire.getPropertiesList().stream()
               .filter(p -> PROPAGATION_KEY_BASE64.equalsIgnoreCase(p.getKey()))
-              .allMatch(p -> fresh.equals(p.getValue())));
+              .allMatch(
+                  p -> PROPAGATION_KEY_BASE64.equals(p.getKey()) && fresh.equals(p.getValue())));
       new ConsumerData(BROKER, SUBSCRIPTION).observe(received);
       new PollingConditions(TIMEOUT_SECONDS).eventually(() -> assertLinked(topic, 32));
     }

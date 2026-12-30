@@ -43,7 +43,11 @@ final class CallbackWrapper implements InvocationHandler {
       throw error;
     } finally {
       if (sending) {
-        completion.exitCallback(scope, error);
+        try {
+          completion.exitCallback(scope, error);
+        } catch (Throwable ignored) {
+          // Telemetry failures must not replace a callback's return value or exception.
+        }
       }
     }
   }

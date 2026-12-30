@@ -6,7 +6,6 @@ import datadog.context.ContextScope;
 import datadog.trace.bootstrap.ContextStore;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import datadog.trace.bootstrap.instrumentation.java.concurrent.SkipCompletableFutureContextCapture;
-import java.lang.ref.WeakReference;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiConsumer;
 import org.apache.pulsar.client.api.MessageId;
@@ -21,10 +20,8 @@ public final class SendCompletion
   private Throwable failure;
   private boolean completed;
   private int scopes = 1;
-  private SendCompletion customOwner;
-  private WeakReference<CompletableFuture<MessageId>> lastFuture;
-  private WeakReference<SendCompletion> lastObserver;
-  private volatile boolean sharedFuture;
+  private boolean wrapped;
+  private volatile boolean reused;
 
   public SendCompletion(AgentSpan span) {
     pending = span;
@@ -38,49 +35,33 @@ public final class SendCompletion
         store.put(callback, this);
         return callback;
       }
-      SendCallback wrapped = CallbackWrapper.wrap(callback, this);
-      customOwner = this;
-      customOwner = store.getOrPut(callback, this);
-      return wrapped;
+      SendCallback proxy = CallbackWrapper.wrap(callback, this);
+      wrapped = true;
+      SendCompletion first = store.getOrPut(callback, this);
+      if (first != this) {
+        // Revoke future ownership before another send can complete it inline.
+        first.reused = true;
+        reused = true;
+      }
+      return proxy;
     } catch (Throwable ignored) {
-      // The send advice still owns the future even if association fails.
+      // Preserve the original callback when instrumentation cannot bind it.
       return callback;
     }
   }
 
   public boolean isWrapped() {
-    return customOwner != null;
-  }
-
-  /**
-   * A reused custom future cannot identify which invocation finished. Use its per-send callback.
-   */
-  private synchronized void registerFuture(
-      CompletableFuture<MessageId> future, SendCompletion observer) {
-    if (lastFuture != null && lastFuture.get() == future) {
-      SendCompletion previous = lastObserver.get();
-      if (previous != null) {
-        previous.sharedFuture = true;
-      }
-      observer.sharedFuture = true;
-    } else {
-      lastFuture = new WeakReference<>(future);
-      lastObserver = new WeakReference<>(observer);
-    }
+    return wrapped;
   }
 
   /** A batch only invokes the first sendComplete, but every message has its own future. */
   public void onSendExit(SendCallback callback, Throwable error, ContextScope scope) {
     try {
-      if (error == null) {
+      // Only per-send callbacks can use their future as a batch completion signal.
+      if (error == null && !reused) {
         CompletableFuture<MessageId> future = callback.getFuture();
         if (future != null) {
-          if (customOwner != null) {
-            customOwner.registerFuture(future, this);
-          }
-          if (!sharedFuture) {
-            future.whenComplete(this);
-          }
+          future.whenComplete(this);
         }
       }
     } catch (Throwable ignored) {
@@ -99,7 +80,12 @@ public final class SendCompletion
       }
       scopes++;
     }
-    return activateSpan(span);
+    try {
+      return activateSpan(span);
+    } catch (Throwable ignored) {
+      // exitCallback balances the reservation even when activation fails.
+      return null;
+    }
   }
 
   public void exitCallback(ContextScope scope, Throwable error) {
@@ -118,7 +104,7 @@ public final class SendCompletion
 
   @Override
   public void accept(MessageId id, Throwable error) {
-    if (!sharedFuture) {
+    if (!reused) {
       signal(error, true, false);
     }
   }

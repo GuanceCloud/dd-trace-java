@@ -1,7 +1,6 @@
 package datadog.trace.instrumentation.rocketmq;
 
 import static datadog.context.propagation.Propagators.defaultPropagator;
-import static datadog.trace.api.DDTags.PATHWAY_HASH;
 import static datadog.trace.api.datastreams.DataStreamsTags.Direction.INBOUND;
 import static datadog.trace.bootstrap.instrumentation.api.AgentPropagation.DSM_CONCERN;
 import static datadog.trace.bootstrap.instrumentation.api.AgentPropagation.extractContextAndGetSpanContext;
@@ -151,7 +150,7 @@ public class RocketMqDecorator extends ClientDecorator {
     }
     afterStart(span);
     if (traceConfig().isDataStreamsEnabled()) {
-      checkpointBatch(context, span);
+      checkpointBatch(context, span, parentContext);
     }
     ContextScope scope = activateSpan(span);
     if (log.isDebugEnabled()) {
@@ -161,7 +160,8 @@ public class RocketMqDecorator extends ClientDecorator {
     return scope;
   }
 
-  private void checkpointBatch(ConsumeMessageContext context, AgentSpan span) {
+  private void checkpointBatch(
+      ConsumeMessageContext context, AgentSpan span, AgentSpanContext extracted) {
     AgentDataStreamsMonitoring monitoring = AgentTracer.get().getDataStreamsMonitoring();
     List<MessageExt> messages = context.getMsgList();
     Propagator extractor = Propagators.forConcern(DSM_CONCERN);
@@ -178,26 +178,20 @@ public class RocketMqDecorator extends ClientDecorator {
         }
         DataStreamsContext dsm = inbound(message, tags);
         // Trace extraction may restart or ignore a trace. DSM follows the record's own header.
-        AgentSpan parent =
-            AgentSpan.fromContext(extractor.extract(Context.root(), message, GETTER));
-        PathwayContext pathway = parent == null ? null : parent.spanContext().getPathwayContext();
+        PathwayContext pathway = i == 0 && extracted != null ? extracted.getPathwayContext() : null;
+        if (pathway == null || !pathway.isStarted()) {
+          AgentSpan parent =
+              AgentSpan.fromContext(extractor.extract(Context.root(), message, GETTER));
+          pathway = parent == null ? null : parent.spanContext().getPathwayContext();
+        }
         if (pathway == null) {
           pathway = monitoring.newPathwayContext();
         }
         if (i == 0) {
-          PathwayContext current = span.spanContext().getPathwayContext();
-          if (current != null && !current.isStarted()) {
-            span.spanContext().mergePathwayContext(pathway);
-          }
-          if (current != null
-              && span.spanContext().getPathwayContext().getHash() == pathway.getHash()) {
-            monitoring.setCheckpoint(span, dsm);
-            continue;
-          }
-        }
-        pathway.setCheckpoint(dsm, monitoring::add);
-        if (i == 0) {
-          span.setTag(PATHWAY_HASH, Long.toUnsignedString(pathway.getHash()));
+          span.spanContext().setPathwayContext(pathway);
+          monitoring.setCheckpoint(span, dsm);
+        } else {
+          pathway.setCheckpoint(dsm, monitoring::add);
         }
       } catch (Throwable failure) {
         log.debug("Unable to checkpoint RocketMQ delivery", failure);

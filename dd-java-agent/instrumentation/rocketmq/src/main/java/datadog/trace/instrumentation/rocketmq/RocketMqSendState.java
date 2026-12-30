@@ -75,10 +75,9 @@ public final class RocketMqSendState {
   /** Only the canonical key goes on the wire. Restore forwarded headers after the last retry. */
   static void inject(Message message, String encoded) {
     RocketMqSendState state = CURRENT.get();
-    if (state == null || state.message != message) {
-      state = new RocketMqSendState(null, message);
+    if (state != null && state.message == message && state.recorded) {
+      state.putPathway(encoded);
     }
-    state.putPathway(encoded);
   }
 
   private void putPathway(String encoded) {
@@ -128,10 +127,8 @@ public final class RocketMqSendState {
       return null;
     }
     RocketMqSendState state = CURRENT.get();
-    if (state == null || state.message != message) {
-      return outbound(message, bodySize(message));
-    }
-    if (state.recorded) {
+    // Only the matching SDK send loop can restore the properties after the final attempt.
+    if (state == null || state.message != message || state.recorded) {
       return null;
     }
     state.recorded = true;

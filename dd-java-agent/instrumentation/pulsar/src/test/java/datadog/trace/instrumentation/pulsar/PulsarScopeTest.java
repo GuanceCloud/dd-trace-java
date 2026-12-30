@@ -241,13 +241,36 @@ class PulsarScopeTest extends AbstractInstrumentationTest {
     first.onSendExit(callback, null, null);
     SendCallback two =
         second.bind(callback, testContextStore(SendCallback.class, SendCompletion.class));
-    second.onSendExit(callback, null, null);
     two.sendComplete(null);
+    assertEquals(0, writer.size());
+    second.onSendExit(callback, null, null);
     assertEquals(1, writer.size());
     assertEquals("second", writer.get(0).get(0).getOperationName().toString());
     one.sendComplete(new IllegalStateException("failed"));
     assertEquals(2, writer.size());
     assertEquals(1, writer.get(1).get(0).getError());
+  }
+
+  @Test
+  void telemetryFailureCannotReplaceCallbackException() {
+    RuntimeException business =
+        new IllegalStateException("callback") {
+          @Override
+          public Throwable getCause() {
+            throw new IllegalStateException("cannot inspect exception");
+          }
+        };
+    PulsarCallback callback =
+        new PulsarCallback(() -> {
+          throw business;
+        });
+    SendCompletion completion = new SendCompletion(startSpan("pulsar", "callback"));
+    SendCallback bound =
+        completion.bind(callback, testContextStore(SendCallback.class, SendCompletion.class));
+    completion.onSendExit(bound, null, null);
+    assertSame(business, assertThrows(IllegalStateException.class, () -> bound.sendComplete(null)));
+    assertNull(activeSpan());
+    assertEquals(1, writer.size());
   }
 
   @Test

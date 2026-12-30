@@ -31,6 +31,9 @@ import datadog.metrics.impl.DDSketchHistograms;
 import datadog.trace.agent.test.AbstractInstrumentationTest;
 import datadog.trace.api.Config;
 import datadog.trace.api.TracePropagationBehaviorExtract;
+import datadog.trace.api.datastreams.DataStreamsContext;
+import datadog.trace.api.datastreams.DataStreamsTags;
+import datadog.trace.api.datastreams.PathwayContext;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import datadog.trace.core.datastreams.StatsGroup;
 import datadog.trace.test.junit.utils.config.WithConfig;
@@ -98,10 +101,7 @@ class RocketMqDataStreamsForkedTest extends AbstractInstrumentationTest {
     orphan.setBody(new byte[12]);
     orphan.setTopic("compressed");
     orphan.setBornTimestamp(System.currentTimeMillis() - 2000);
-    MessageExt other = new MessageExt();
-    other.setTopic("upstream");
-    other.setBody(new byte[16]);
-    send(other);
+    MessageExt other = forwarded("upstream");
     other.setTopic("compressed");
     consume(received, orphan, other);
     new PollingConditions(TIMEOUT_SECONDS)
@@ -193,20 +193,91 @@ class RocketMqDataStreamsForkedTest extends AbstractInstrumentationTest {
   }
 
   private static void checkExtraction(String topic) {
-    MessageExt first = new MessageExt();
-    first.setTopic(topic);
-    first.setBody(new byte[12]);
-    send(first);
-    MessageExt second = new MessageExt();
+    MessageExt first = forwarded(topic);
+    MessageExt second = forwarded(topic + "-other");
     second.setTopic(topic);
-    second.setBody(new byte[12]);
-    setProperties(second, new HashMap<>(first.getProperties()));
     consume(first, second);
     new PollingConditions(TIMEOUT_SECONDS)
         .eventually(() -> {
           long hash = groups(topic, "out").findFirst().get().getHash();
+          long other = groups(topic + "-other", "out").findFirst().get().getHash();
+          assertNotEquals(hash, other);
           assertEquals(2, count(topic, "in"));
-          assertTrue(groups(topic, "in").allMatch(g -> g.getParentHash() == hash));
+          assertTrue(groups(topic, "in").anyMatch(g -> g.getParentHash() == hash));
+          assertTrue(groups(topic, "in").anyMatch(g -> g.getParentHash() == other));
+        });
+  }
+
+  private static MessageExt forwarded(String topic) {
+    Message message = new Message(topic, new byte[16]);
+    RocketMqSendState state = RocketMqSendState.enter(message);
+    try {
+      send(message);
+      MessageExt result = new MessageExt();
+      result.setTopic(topic);
+      result.setBody(message.getBody());
+      setProperties(result, new HashMap<>(message.getProperties()));
+      return result;
+    } finally {
+      state.close();
+    }
+  }
+
+  @Test
+  void unownedSendLeavesForwardedHeadersAlone() {
+    Message message = new Message("unowned", new byte[16]);
+    message.putUserProperty("DD-Pathway-Ctx-Base64", "original");
+    send(message);
+    assertEquals("original", message.getProperty("DD-Pathway-Ctx-Base64"));
+    assertNull(message.getProperty(PROPAGATION_KEY_BASE64));
+  }
+
+  @Test
+  void listenerSendFollowsDeliveryInsteadOfAmbientPathway() {
+    boolean previous = CONSUMER_DECORATE.ignore;
+    try {
+      CONSUMER_DECORATE.ignore = true;
+      checkListener("same", "same");
+      checkListener("different", "ambient");
+    } finally {
+      CONSUMER_DECORATE.ignore = previous;
+    }
+  }
+
+  private static void checkListener(String topic, String ambientTopic) {
+    ConsumeMessageContext context = new ConsumeMessageContext();
+    context.setConsumerGroup("warehouse");
+    context.setMsgList(asList(forwarded(topic)));
+    AgentSpan parent = startSpan("test", "ambient");
+    PathwayContext ambient = parent.spanContext().getPathwayContext();
+    ambient.setCheckpoint(
+        DataStreamsContext.create(
+            DataStreamsTags.create("rocketmq", DataStreamsTags.Direction.OUTBOUND, ambientTopic),
+            0,
+            16),
+        ambient::saveStats);
+    long original = ambient.getHash();
+    try (ContextScope ignored = activateSpan(parent)) {
+      ContextScope receive = CONSUMER_DECORATE.start(context);
+      AgentSpan consumer = AgentSpan.fromScope(receive);
+      try {
+        forwarded(topic + "-next");
+      } finally {
+        receive.close();
+        consumer.finish();
+      }
+      assertEquals(original, ambient.getHash());
+    } finally {
+      parent.finish();
+    }
+    new PollingConditions(TIMEOUT_SECONDS)
+        .eventually(() -> {
+          StatsGroup delivery = groups(topic, "in").findFirst().get();
+          long upstream = groups(topic, "out").findFirst().get().getHash();
+          assertEquals(topic.equals(ambientTopic), upstream == original);
+          assertEquals(upstream, delivery.getParentHash());
+          assertEquals(
+              delivery.getHash(), groups(topic + "-next", "out").findFirst().get().getParentHash());
         });
   }
 
