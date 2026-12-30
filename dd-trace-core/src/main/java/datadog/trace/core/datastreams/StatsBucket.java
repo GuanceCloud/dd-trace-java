@@ -14,10 +14,8 @@ import java.util.Map;
 
 public class StatsBucket {
   // Each distinct upstream path keeps three histograms until the reporting interval ends.
-  static final int MAX_MQ_GROUPS = 1024;
-  private int rocketMqGroups;
-  private int pulsarGroups;
-  private long droppedMqPoints;
+  private Map<String, Integer> groupsPerType;
+  private long droppedPoints;
 
   private final long startTimeNanos;
   private final long bucketDurationNanos;
@@ -41,7 +39,7 @@ public class StatsBucket {
     if (group == null) {
       DataStreamsTags tags = statsPoint.getTags();
       if (!admitGroup(tags)) {
-        droppedMqPoints++;
+        droppedPoints++;
         return;
       }
       group = new StatsGroup(tags, statsPoint.getHash(), statsPoint.getParentHash());
@@ -55,25 +53,24 @@ public class StatsBucket {
 
   /** Keep existing paths stable without forcing a synchronous write on the DSM inbox thread. */
   private boolean admitGroup(DataStreamsTags tags) {
-    if (tags.getIsManual() != null) {
+    int limit = tags.getGroupLimit();
+    if (limit == 0) {
       return true;
     }
-    if ("type:rocketmq".equals(tags.getType())) {
-      if (rocketMqGroups >= MAX_MQ_GROUPS) {
-        return false;
-      }
-      rocketMqGroups++;
-    } else if ("type:pulsar".equals(tags.getType())) {
-      if (pulsarGroups >= MAX_MQ_GROUPS) {
-        return false;
-      }
-      pulsarGroups++;
+    if (groupsPerType == null) {
+      groupsPerType = new HashMap<>();
     }
+    String type = tags.getType();
+    int count = groupsPerType.getOrDefault(type, 0);
+    if (count >= limit) {
+      return false;
+    }
+    groupsPerType.put(type, count + 1);
     return true;
   }
 
-  long getDroppedMqPoints() {
-    return droppedMqPoints;
+  long getDroppedPoints() {
+    return droppedPoints;
   }
 
   public void addBacklog(Backlog backlog) {

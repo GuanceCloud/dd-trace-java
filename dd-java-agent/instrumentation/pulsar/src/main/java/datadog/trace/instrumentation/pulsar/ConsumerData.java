@@ -2,6 +2,7 @@ package datadog.trace.instrumentation.pulsar;
 
 import static datadog.trace.instrumentation.pulsar.PulsarRequest.create;
 
+import datadog.trace.bootstrap.instrumentation.java.concurrent.SkipCompletableFutureContextCapture;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiConsumer;
 import org.apache.pulsar.client.api.Message;
@@ -10,7 +11,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /** Shared by receives on the same application consumer. Never retains messages or the consumer. */
-public final class ConsumerData implements BiConsumer<Object, Throwable> {
+public final class ConsumerData
+    implements BiConsumer<Object, Throwable>, SkipCompletableFutureContextCapture {
   private static final Logger LOG = LoggerFactory.getLogger(ConsumerData.class);
   private final UrlData broker;
   private final String subscription;
@@ -33,7 +35,7 @@ public final class ConsumerData implements BiConsumer<Object, Throwable> {
   public <T> T observe(T result) {
     if (result instanceof CompletableFuture) {
       // Observe completion without replacing the SDK future or changing cancellation.
-      PulsarFutures.observe((CompletableFuture<?>) result, this);
+      ((CompletableFuture<?>) result).whenComplete(this);
     } else {
       accept(result, null);
     }

@@ -1,8 +1,8 @@
 package datadog.trace.instrumentation.rocketmq;
 
 import static datadog.context.propagation.Propagators.defaultPropagator;
+import static datadog.trace.api.DDTags.PATHWAY_HASH;
 import static datadog.trace.api.datastreams.DataStreamsTags.Direction.INBOUND;
-import static datadog.trace.api.datastreams.PathwayContext.PROPAGATION_KEY_BASE64;
 import static datadog.trace.bootstrap.instrumentation.api.AgentPropagation.DSM_CONCERN;
 import static datadog.trace.bootstrap.instrumentation.api.AgentPropagation.extractContextAndGetSpanContext;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activateSpan;
@@ -151,7 +151,7 @@ public class RocketMqDecorator extends ClientDecorator {
     }
     afterStart(span);
     if (traceConfig().isDataStreamsEnabled()) {
-      checkpointBatch(context, span, parentContext);
+      checkpointBatch(context, span);
     }
     ContextScope scope = activateSpan(span);
     if (log.isDebugEnabled()) {
@@ -161,11 +161,10 @@ public class RocketMqDecorator extends ClientDecorator {
     return scope;
   }
 
-  private void checkpointBatch(
-      ConsumeMessageContext context, AgentSpan span, AgentSpanContext parentContext) {
+  private void checkpointBatch(ConsumeMessageContext context, AgentSpan span) {
     AgentDataStreamsMonitoring monitoring = AgentTracer.get().getDataStreamsMonitoring();
     List<MessageExt> messages = context.getMsgList();
-    Propagator extractor = messages.size() > 1 ? Propagators.forConcern(DSM_CONCERN) : null;
+    Propagator extractor = Propagators.forConcern(DSM_CONCERN);
     DataStreamsTags tags = null;
     String topic = null;
     // Only the first record owns the consumer span. Keep other records' pathways independent.
@@ -175,22 +174,30 @@ public class RocketMqDecorator extends ClientDecorator {
         if (topic == null || !topic.equals(message.getTopic())) {
           topic = message.getTopic();
           tags =
-              DataStreamsTags.createWithGroup(ROCKETMQ, INBOUND, topic, context.getConsumerGroup());
+              DataStreamsTags.createBounded(ROCKETMQ, INBOUND, topic, context.getConsumerGroup());
         }
         DataStreamsContext dsm = inbound(message, tags);
+        // Trace extraction may restart or ignore a trace. DSM follows the record's own header.
+        AgentSpan parent =
+            AgentSpan.fromContext(extractor.extract(Context.root(), message, GETTER));
+        PathwayContext pathway = parent == null ? null : parent.spanContext().getPathwayContext();
+        if (pathway == null) {
+          pathway = monitoring.newPathwayContext();
+        }
         if (i == 0) {
-          if (ignore && parentContext != null && parentContext.getPathwayContext() != null) {
-            span.spanContext().mergePathwayContext(parentContext.getPathwayContext());
+          PathwayContext current = span.spanContext().getPathwayContext();
+          if (current != null && !current.isStarted()) {
+            span.spanContext().mergePathwayContext(pathway);
           }
-          monitoring.setCheckpoint(span, dsm);
-        } else {
-          AgentSpan parent =
-              AgentSpan.fromContext(extractor.extract(Context.root(), message, GETTER));
-          PathwayContext pathway = parent == null ? null : parent.spanContext().getPathwayContext();
-          if (pathway == null) {
-            pathway = monitoring.newPathwayContext();
+          if (current != null
+              && span.spanContext().getPathwayContext().getHash() == pathway.getHash()) {
+            monitoring.setCheckpoint(span, dsm);
+            continue;
           }
-          pathway.setCheckpoint(dsm, monitoring::add);
+        }
+        pathway.setCheckpoint(dsm, monitoring::add);
+        if (i == 0) {
+          span.setTag(PATHWAY_HASH, Long.toUnsignedString(pathway.getHash()));
         }
       } catch (Throwable failure) {
         log.debug("Unable to checkpoint RocketMQ delivery", failure);
@@ -269,7 +276,7 @@ public class RocketMqDecorator extends ClientDecorator {
           encoded = pathway.encode();
         }
         if (encoded != null) {
-          SETTER.set(context, PROPAGATION_KEY_BASE64, encoded);
+          RocketMqSendState.inject(message, encoded);
         }
       }
     } catch (Throwable failure) {

@@ -12,6 +12,7 @@ import datadog.trace.bootstrap.instrumentation.decorator.BaseDecorator;
 
 public class ConsumerDecorator extends BaseDecorator {
   public static final CharSequence PULSAR_NAME = UTF8BytesString.create("queue");
+  static final ConsumerDecorator DECORATE = new ConsumerDecorator();
   private static final String TOPIC = "topic";
   private static final String LOCAL_SERVICE_NAME = "pulsar";
   private static final String MESSAGING_ID = "messaging.id";
@@ -40,6 +41,7 @@ public class ConsumerDecorator extends BaseDecorator {
     UTF8BytesString spanName = UTF8BytesString.create(topic + " receive");
     final AgentSpan span = startSpan("pulsar", spanName, parentContext);
     try {
+      DECORATE.afterStart(span);
       span.setResourceName(spanName);
       span.setTag(TOPIC, topic);
       span.setTag("destination", pr.getDestination());

@@ -26,7 +26,7 @@ public class ConsumerImplInstrumentation extends InstrumenterModule.Tracing
       "org.apache.rocketmq.client.java.impl.consumer.ConsumerImpl";
 
   public ConsumerImplInstrumentation() {
-    super("rocketmq5", "rocketmq-client-java");
+    super("rocketmq-5.0", "rocketmq5", "rocketmq-client-java");
   }
 
   @Override

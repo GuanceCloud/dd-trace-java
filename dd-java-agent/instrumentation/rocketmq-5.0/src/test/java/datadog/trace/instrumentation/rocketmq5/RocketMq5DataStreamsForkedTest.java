@@ -6,21 +6,26 @@ import static datadog.trace.bootstrap.instrumentation.api.AgentPropagation.extra
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activateSpan;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.startSpan;
 import static datadog.trace.instrumentation.rocketmq5.MessageViewGetter.GetterView;
+import static java.util.Arrays.asList;
 import static java.util.Collections.emptyMap;
 import static java.util.Collections.singleton;
-import static java.util.Collections.singletonList;
 import static java.util.concurrent.Executors.newFixedThreadPool;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.apache.rocketmq.client.apis.consumer.ConsumeResult.SUCCESS;
+import static org.apache.rocketmq.shaded.com.google.common.util.concurrent.Futures.immediateFuture;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import apache.rocketmq.v2.Code;
 import apache.rocketmq.v2.MessageQueue;
 import apache.rocketmq.v2.ReceiveMessageRequest;
+import apache.rocketmq.v2.ReceiveMessageResponse;
 import apache.rocketmq.v2.Resource;
 import apache.rocketmq.v2.Status;
 import datadog.context.ContextScope;
@@ -33,6 +38,7 @@ import datadog.trace.test.junit.utils.config.WithConfig;
 import datadog.trace.test.util.PollingConditions;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.CyclicBarrier;
@@ -42,16 +48,25 @@ import java.util.stream.Stream;
 import org.apache.rocketmq.client.apis.ClientConfiguration;
 import org.apache.rocketmq.client.apis.consumer.MessageListener;
 import org.apache.rocketmq.client.apis.message.Message;
+import org.apache.rocketmq.client.java.impl.ClientImpl;
+import org.apache.rocketmq.client.java.impl.ClientManager;
 import org.apache.rocketmq.client.java.impl.consumer.ReceiveMessageResult;
 import org.apache.rocketmq.client.java.impl.producer.ProducerSettings;
 import org.apache.rocketmq.client.java.message.MessageBuilderImpl;
 import org.apache.rocketmq.client.java.message.MessageViewImpl;
 import org.apache.rocketmq.client.java.message.PublishingMessageImpl;
+import org.apache.rocketmq.client.java.route.Broker;
 import org.apache.rocketmq.client.java.route.Endpoints;
+import org.apache.rocketmq.client.java.route.MessageQueueImpl;
+import org.apache.rocketmq.client.java.rpc.Context;
+import org.apache.rocketmq.client.java.rpc.RpcInvocation;
+import org.apache.rocketmq.shaded.com.google.common.util.concurrent.ListenableFuture;
+import org.apache.rocketmq.shaded.io.grpc.Metadata;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.objenesis.ObjenesisStd;
 
 @WithConfig(key = DATA_STREAMS_ENABLED, value = "true")
 class RocketMq5DataStreamsForkedTest extends AbstractInstrumentationTest {
@@ -139,6 +154,7 @@ class RocketMq5DataStreamsForkedTest extends AbstractInstrumentationTest {
             .setTopic(topic)
             .setBody(new byte[size])
             .addProperty("application", "value")
+            .addProperty("DD-Pathway-Ctx-Base64", "previous")
             .build();
     assertFalse(message.getProperties().containsKey(PROPAGATION_KEY_BASE64));
     Endpoints endpoints = new Endpoints(ENDPOINT);
@@ -151,22 +167,17 @@ class RocketMq5DataStreamsForkedTest extends AbstractInstrumentationTest {
     assertEquals(
         encoded, publishing.toProtobuf().getUserPropertiesMap().get(PROPAGATION_KEY_BASE64));
     assertEquals("value", wire.getUserPropertiesMap().get("application"));
+    assertFalse(wire.getUserPropertiesMap().containsKey("DD-Pathway-Ctx-Base64"));
+    assertEquals("previous", message.getProperties().get("DD-Pathway-Ctx-Base64"));
     assertFalse(message.getProperties().containsKey(PROPAGATION_KEY_BASE64));
 
-    MessageViewImpl view = MessageViewImpl.fromProtobuf(wire);
     ReceiveMessageRequest request =
         ReceiveMessageRequest.newBuilder()
             // A distinct group makes an accidental checkpoint at push prefetch observable.
             .setGroup(Resource.newBuilder().setName(simple ? "stock" : "prefetch"))
             .setMessageQueue(MessageQueue.newBuilder().setTopic(wire.getTopic()))
             .build();
-    ReceiveMessageResult result =
-        new ReceiveMessageResult(
-            endpoints,
-            "request",
-            Status.newBuilder().setCode(Code.OK).build(),
-            singletonList(view));
-    new ReceiveSpanFinishingCallback(request, Timer.start(), simple).onSuccess(result);
+    MessageViewImpl view = receive(simple, request, wire, endpoints);
     if (!simple) {
       assertEquals(SUCCESS, pushListener().consume(view));
     }
@@ -187,6 +198,61 @@ class RocketMq5DataStreamsForkedTest extends AbstractInstrumentationTest {
           assertEquals(
               size, received.getPayloadSize().getMinValue(), size * DDSKETCH_RELATIVE_ERROR);
         });
+  }
+
+  /** Execute the real receive method and response conversion, replacing only the RPC transport. */
+  private static MessageViewImpl receive(
+      boolean simple,
+      ReceiveMessageRequest request,
+      apache.rocketmq.v2.Message wire,
+      Endpoints endpoints)
+      throws Exception {
+    Class<?> type =
+        Class.forName(
+            "org.apache.rocketmq.client.java.impl.consumer."
+                + (simple ? "SimpleConsumerImpl" : "PushConsumerImpl"));
+    Object consumer = new ObjenesisStd().newInstance(type);
+    ClientManager transport = mock(ClientManager.class);
+    when(transport.receiveMessage(any(), any(), any(), any()))
+        .thenReturn(
+            immediateFuture(
+                new RpcInvocation<>(
+                    asList(
+                            ReceiveMessageResponse.newBuilder().setMessage(wire).build(),
+                            ReceiveMessageResponse.newBuilder()
+                                .setStatus(Status.newBuilder().setCode(Code.OK))
+                                .build())
+                        .iterator(),
+                    new Context(endpoints, new Metadata()))));
+    setClientField(consumer, "clientManager", transport);
+    setClientField(consumer, "clientId", "test");
+    setClientField(
+        consumer,
+        "clientConfiguration",
+        ClientConfiguration.newBuilder().setEndpoints(ENDPOINT).build());
+    MessageQueueImpl queue = mock(MessageQueueImpl.class);
+    Broker broker = mock(Broker.class);
+    when(queue.getBroker()).thenReturn(broker);
+    when(broker.getEndpoints()).thenReturn(endpoints);
+    Method receive =
+        type.getSuperclass()
+            .getDeclaredMethod(
+                "receiveMessage",
+                ReceiveMessageRequest.class,
+                MessageQueueImpl.class,
+                Duration.class);
+    receive.setAccessible(true);
+    ListenableFuture<?> future =
+        (ListenableFuture<?>) receive.invoke(consumer, request, queue, Duration.ofSeconds(1));
+    return ((ReceiveMessageResult) future.get(TIMEOUT_SECONDS, SECONDS))
+        .getMessageViewImpls()
+        .get(0);
+  }
+
+  private static void setClientField(Object consumer, String name, Object value) throws Exception {
+    Field field = ClientImpl.class.getDeclaredField(name);
+    field.setAccessible(true);
+    field.set(consumer, value);
   }
 
   /** Exercise the instrumented SDK constructor without starting a network client. */

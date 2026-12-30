@@ -1,5 +1,6 @@
 package datadog.trace.instrumentation.pulsar;
 
+import static datadog.trace.api.DDTags.ANALYTICS_SAMPLE_RATE;
 import static datadog.trace.api.config.GeneralConfig.DATA_STREAMS_ENABLED;
 import static datadog.trace.api.datastreams.PathwayContext.PROPAGATION_KEY_BASE64;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activeSpan;
@@ -40,6 +41,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 @WithConfig(key = DATA_STREAMS_ENABLED, value = "true")
+@WithConfig(key = "trace.pulsar.analytics.enabled", value = "true")
+@WithConfig(key = "trace.pulsar.analytics.sample-rate", value = "0.25")
 class PulsarDataStreamsForkedTest extends AbstractInstrumentationTest {
   private static final String SUBSCRIPTION = "warehouse";
   private static final String BROKER = "pulsar://localhost:6650";
@@ -49,6 +52,17 @@ class PulsarDataStreamsForkedTest extends AbstractInstrumentationTest {
   @BeforeAll
   static void useDDSketch() {
     Histograms.register(DDSketchHistograms.FACTORY);
+  }
+
+  @Test
+  void analyticsRateReachesProducerConsumerAndListener() throws Exception {
+    Message<byte[]> record = publish("analytics", 32);
+    new ConsumerData(BROKER, SUBSCRIPTION).observe(record);
+    new MessageListenerWrapper<byte[]>((c, m) -> {}).received(consumer(), record);
+    writer.waitForTraces(3);
+    for (int index = 0; index < 3; index++) {
+      assertEquals(0.25, writer.get(index).get(0).getTag(ANALYTICS_SAMPLE_RATE));
+    }
   }
 
   @Test
@@ -130,6 +144,42 @@ class PulsarDataStreamsForkedTest extends AbstractInstrumentationTest {
         0,
         true,
         0L);
+  }
+
+  @Test
+  void forwardedRecordsReplaceEveryPathwayRegardlessOfCasingAndOrder() {
+    String upstream = publish("upstream", 32).getProperty(PROPAGATION_KEY_BASE64);
+    for (String topic : asList("mixed-first", "mixed-last")) {
+      MessageMetadata metadata = new MessageMetadata().setPublishTime(System.currentTimeMillis());
+      String mixed = "DD-Pathway-Ctx-Base64";
+      metadata
+          .addProperty()
+          .setKey(topic.equals("mixed-first") ? mixed : PROPAGATION_KEY_BASE64)
+          .setValue(upstream);
+      metadata.addProperty().setKey(PROPAGATION_KEY_BASE64).setValue(upstream);
+      metadata
+          .addProperty()
+          .setKey(topic.equals("mixed-last") ? mixed : PROPAGATION_KEY_BASE64)
+          .setValue(upstream);
+      MessageImpl<byte[]> message =
+          MessageImpl.create(metadata, ByteBuffer.allocate(32), Schema.BYTES, topic);
+      ContextScope scope = ProducerDecorator.start(PulsarRequest.create(message));
+      AgentSpan span = AgentSpan.fromScope(scope);
+      scope.close();
+      span.finish();
+      MessageMetadata wire = message.getMessageBuilder();
+      Message<byte[]> received =
+          MessageImpl.create(wire, ByteBuffer.allocate(32), Schema.BYTES, topic);
+      String fresh = received.getProperty(PROPAGATION_KEY_BASE64);
+      assertNotNull(fresh);
+      assertNotEquals(upstream, fresh);
+      assertTrue(
+          wire.getPropertiesList().stream()
+              .filter(p -> PROPAGATION_KEY_BASE64.equalsIgnoreCase(p.getKey()))
+              .allMatch(p -> fresh.equals(p.getValue())));
+      new ConsumerData(BROKER, SUBSCRIPTION).observe(received);
+      new PollingConditions(TIMEOUT_SECONDS).eventually(() -> assertLinked(topic, 32));
+    }
   }
 
   @Test

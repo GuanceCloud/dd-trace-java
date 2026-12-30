@@ -514,11 +514,10 @@ public class DefaultDataStreamsMonitoring implements DataStreamsMonitoring, Even
             includedBuckets.put(buckets.getKey(), new LinkedList<>());
           }
 
-          long dropped = buckets.getValue().getDroppedMqPoints();
+          long dropped = buckets.getValue().getDroppedPoints();
           if (dropped > 0) {
             log.debug(
-                "Skipped {} RocketMQ/Pulsar points above the DSM group limit for this window",
-                dropped);
+                "Skipped {} points above the per-type DSM group limit for this window", dropped);
           }
           includedBuckets.get(buckets.getKey()).add(buckets.getValue());
         }

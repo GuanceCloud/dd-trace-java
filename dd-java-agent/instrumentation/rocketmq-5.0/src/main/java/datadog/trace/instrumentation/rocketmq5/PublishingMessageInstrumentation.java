@@ -1,6 +1,5 @@
 package datadog.trace.instrumentation.rocketmq5;
 
-import static datadog.trace.api.datastreams.PathwayContext.PROPAGATION_KEY_BASE64;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.traceConfig;
 import static java.util.Collections.singletonMap;
 import static net.bytebuddy.matcher.ElementMatchers.isConstructor;
@@ -23,7 +22,7 @@ import org.apache.rocketmq.client.java.message.PublishingMessageImpl;
 public class PublishingMessageInstrumentation extends InstrumenterModule.Tracing
     implements Instrumenter.ForSingleType, Instrumenter.HasMethodAdvice {
   public PublishingMessageInstrumentation() {
-    super("rocketmq-5.0");
+    super("rocketmq-5.0", "rocketmq5", "rocketmq-client-java");
   }
 
   @Override
@@ -74,8 +73,7 @@ public class PublishingMessageInstrumentation extends InstrumenterModule.Tracing
         String encoded =
             InstrumentationContext.get(PublishingMessageImpl.class, String.class).get(message);
         if (encoded != null) {
-          serialized =
-              serialized.toBuilder().putUserProperties(PROPAGATION_KEY_BASE64, encoded).build();
+          serialized = RocketMqDataStreams.withPathway(serialized, encoded);
         }
       }
     }

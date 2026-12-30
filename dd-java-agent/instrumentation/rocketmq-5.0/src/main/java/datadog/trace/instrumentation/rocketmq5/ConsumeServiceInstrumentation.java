@@ -14,7 +14,7 @@ import org.apache.rocketmq.client.apis.consumer.MessageListener;
 public class ConsumeServiceInstrumentation extends InstrumenterModule.Tracing
     implements Instrumenter.ForSingleType, Instrumenter.HasMethodAdvice {
   public ConsumeServiceInstrumentation() {
-    super("rocketmq-5.0");
+    super("rocketmq-5.0", "rocketmq5", "rocketmq-client-java");
   }
 
   @Override

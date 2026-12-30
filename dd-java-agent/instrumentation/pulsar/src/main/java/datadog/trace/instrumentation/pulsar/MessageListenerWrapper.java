@@ -64,6 +64,7 @@ public class MessageListenerWrapper<T> implements MessageListener<T> {
     Object messageId = message.getMessageId();
     UTF8BytesString spanName = UTF8BytesString.create(topicName + " process");
     AgentSpan span = startSpan("pulsar", spanName, parentContext);
+    ConsumerDecorator.DECORATE.afterStart(span);
     span.setResourceName(spanName);
     span.setTag("topic", topicName);
     span.setTag("destination", topicName);

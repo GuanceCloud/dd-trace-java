@@ -12,6 +12,7 @@ import datadog.trace.bootstrap.instrumentation.decorator.BaseDecorator;
 
 public class ProducerDecorator extends BaseDecorator {
   public static final CharSequence PULSAR_NAME = UTF8BytesString.create("pulsar");
+  static final ProducerDecorator DECORATE = new ProducerDecorator();
 
   private static final String MESSAGING_PAYLOAD = "messaging.payload_size_bytes";
 
@@ -37,6 +38,7 @@ public class ProducerDecorator extends BaseDecorator {
     int size = request.getMessage().size();
     final AgentSpan span = startSpan("pulsar", spanName);
     try {
+      DECORATE.afterStart(span);
       span.setServiceName("pulsar");
       span.setResourceName(spanName);
       span.setTag("topic", request.getDestination());

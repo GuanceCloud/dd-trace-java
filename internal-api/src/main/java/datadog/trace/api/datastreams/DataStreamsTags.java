@@ -13,6 +13,8 @@ public class DataStreamsTags {
 
   public static DataStreamsTags EMPTY = DataStreamsTags.create(null, null);
 
+  public static final int DEFAULT_GROUP_LIMIT = 1024;
+  private int groupLimit;
   private long hash;
   private long aggregationHash;
   private long completeHash;
@@ -73,6 +75,19 @@ public class DataStreamsTags {
 
   public static DataStreamsTags create(String type, Direction direction, String topic) {
     return DataStreamsTags.createWithGroup(type, direction, topic, null);
+  }
+
+  /** Opt into a per-type group limit. The policy never enters wire tags or pathway hashes. */
+  public static DataStreamsTags createBounded(
+      String type, Direction direction, String topic, String group) {
+    DataStreamsTags tags = createWithGroup(type, direction, topic, group);
+    tags.groupLimit = DEFAULT_GROUP_LIMIT;
+    return tags;
+  }
+
+  /** Zero means that this checkpoint does not opt into bounded grouping. */
+  public int getGroupLimit() {
+    return groupLimit;
   }
 
   public static DataStreamsTags createWithSubscription(

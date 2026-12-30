@@ -32,7 +32,9 @@ final class PulsarDataStreams {
       // This runs once per logical message, before compression and client-side batching.
       DataStreamsContext dsm =
           DataStreamsContext.create(
-              DataStreamsTags.create(TYPE, OUTBOUND, request.getDestination()), 0, size);
+              DataStreamsTags.createBounded(TYPE, OUTBOUND, request.getDestination(), null),
+              0,
+              size);
       AgentDataStreamsMonitoring monitoring = AgentTracer.get().getDataStreamsMonitoring();
       PathwayContext pathway = span.spanContext().getPathwayContext();
       if (pathway == null) {
@@ -54,20 +56,23 @@ final class PulsarDataStreams {
 
   private static void putPathway(MessageMetadata metadata, String encoded) {
     // A forwarded message can already have the upstream pathway property.
+    boolean found = false;
     for (int i = 0; i < metadata.getPropertiesCount(); i++) {
       KeyValue property = metadata.getPropertyAt(i);
-      if (PROPAGATION_KEY_BASE64.equals(property.getKey())) {
-        property.setValue(encoded);
-        return;
+      if (PROPAGATION_KEY_BASE64.equalsIgnoreCase(property.getKey())) {
+        property.setKey(PROPAGATION_KEY_BASE64).setValue(encoded);
+        found = true;
       }
     }
-    metadata.addProperty().setKey(PROPAGATION_KEY_BASE64).setValue(encoded);
+    if (!found) {
+      metadata.addProperty().setKey(PROPAGATION_KEY_BASE64).setValue(encoded);
+    }
   }
 
   static void consume(AgentSpan span, Message<?> message, String subscription) {
     try {
       DataStreamsTags tags =
-          DataStreamsTags.createWithGroup(TYPE, INBOUND, message.getTopicName(), subscription);
+          DataStreamsTags.createBounded(TYPE, INBOUND, message.getTopicName(), subscription);
       long published = message.getPublishTime();
       long start = published > 0 && published <= System.currentTimeMillis() ? published : 0;
       AgentTracer.get()

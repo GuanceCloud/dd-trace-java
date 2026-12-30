@@ -1,6 +1,8 @@
 package datadog.trace.instrumentation.rocketmq;
 
+import static datadog.trace.agent.test.utils.TestContextStores.testContextStore;
 import static datadog.trace.api.config.GeneralConfig.DATA_STREAMS_ENABLED;
+import static datadog.trace.api.config.TracerConfig.TRACE_PROPAGATION_BEHAVIOR_EXTRACT;
 import static datadog.trace.api.datastreams.PathwayContext.PROPAGATION_KEY_BASE64;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activateSpan;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.startSpan;
@@ -18,29 +20,46 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import datadog.context.ContextScope;
 import datadog.metrics.api.Histograms;
 import datadog.metrics.impl.DDSketchHistograms;
 import datadog.trace.agent.test.AbstractInstrumentationTest;
+import datadog.trace.api.Config;
+import datadog.trace.api.TracePropagationBehaviorExtract;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import datadog.trace.core.datastreams.StatsGroup;
 import datadog.trace.test.junit.utils.config.WithConfig;
 import datadog.trace.test.util.PollingConditions;
+import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.stream.Stream;
 import org.apache.rocketmq.client.hook.ConsumeMessageContext;
 import org.apache.rocketmq.client.hook.SendMessageContext;
+import org.apache.rocketmq.client.impl.MQClientAPIImpl;
+import org.apache.rocketmq.client.impl.factory.MQClientInstance;
+import org.apache.rocketmq.client.impl.producer.DefaultMQProducerImpl;
+import org.apache.rocketmq.client.impl.producer.TopicPublishInfo;
 import org.apache.rocketmq.client.producer.DefaultMQProducer;
+import org.apache.rocketmq.client.producer.SendResult;
+import org.apache.rocketmq.client.producer.SendStatus;
+import org.apache.rocketmq.common.ServiceState;
 import org.apache.rocketmq.common.message.Message;
 import org.apache.rocketmq.common.message.MessageBatch;
 import org.apache.rocketmq.common.message.MessageDecoder;
 import org.apache.rocketmq.common.message.MessageExt;
+import org.apache.rocketmq.common.message.MessageQueue;
+import org.apache.rocketmq.remoting.exception.RemotingConnectException;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -109,9 +128,93 @@ class RocketMqDataStreamsForkedTest extends AbstractInstrumentationTest {
   }
 
   @Test
+  void sdkRetriesReuseOneCheckpointAndRestoreForwardedProperties() throws Exception {
+    DefaultMQProducer producer = new DefaultMQProducer("retry");
+    producer.setRetryTimesWhenSendFailed(1);
+    DefaultMQProducerImpl impl = producer.getDefaultMQProducerImpl();
+    MQClientInstance client = mock(MQClientInstance.class);
+    MQClientAPIImpl transport = mock(MQClientAPIImpl.class);
+    when(client.getClientConfig()).thenReturn(producer);
+    when(client.findBrokerAddressInPublish(any())).thenReturn("127.0.0.1:10911");
+    when(client.getMQClientAPIImpl()).thenReturn(transport);
+    setProducerField(impl, "mQClientFactory", client);
+    setProducerField(impl, "serviceState", ServiceState.RUNNING);
+    TopicPublishInfo route = new TopicPublishInfo();
+    route.setMessageQueueList(
+        asList(new MessageQueue("retry", "a", 0), new MessageQueue("retry", "b", 0)));
+    impl.updateTopicPublishInfo("retry", route);
+    impl.registerSendMessageHook(
+        RocketMqHook.buildSendHook(testContextStore(SendMessageContext.class, AgentSpan.class)));
+    List<String> headers = new ArrayList<>();
+    Message message = new Message("retry", new byte[64]);
+    message.putUserProperty("DD-Pathway-Ctx-Base64", "old");
+    when(transport.sendMessage(any(), any(), any(), any(), anyLong(), any(), any(), any()))
+        .thenAnswer(invocation -> {
+          Message attempt = invocation.getArgument(2);
+          assertNull(attempt.getProperty("DD-Pathway-Ctx-Base64"));
+          headers.add(attempt.getProperty(PROPAGATION_KEY_BASE64));
+          if (headers.size() == 1) {
+            throw new RemotingConnectException("retry");
+          }
+          SendResult result = new SendResult();
+          result.setSendStatus(SendStatus.SEND_OK);
+          return result;
+        });
+    assertEquals(SendStatus.SEND_OK, producer.send(message).getSendStatus());
+    assertEquals(2, headers.size());
+    assertNotNull(headers.get(0));
+    assertEquals(headers.get(0), headers.get(1));
+    assertEquals("old", message.getProperty("DD-Pathway-Ctx-Base64"));
+    assertNull(message.getProperty(PROPAGATION_KEY_BASE64));
+    new PollingConditions(TIMEOUT_SECONDS).eventually(() -> assertEquals(1, count("retry", "out")));
+  }
+
+  private static void setProducerField(DefaultMQProducerImpl impl, String name, Object value)
+      throws Exception {
+    Field field = DefaultMQProducerImpl.class.getDeclaredField(name);
+    field.setAccessible(true);
+    field.set(impl, value);
+  }
+
+  @Test
+  @WithConfig(key = TRACE_PROPAGATION_BEHAVIOR_EXTRACT, value = "restart")
+  void restartKeepsBothMessagePathways() {
+    assertEquals(
+        TracePropagationBehaviorExtract.RESTART, Config.get().getTracePropagationBehaviorExtract());
+    checkExtraction("restart");
+  }
+
+  @Test
+  @WithConfig(key = TRACE_PROPAGATION_BEHAVIOR_EXTRACT, value = "ignore")
+  void ignoreKeepsBothMessagePathways() {
+    assertEquals(
+        TracePropagationBehaviorExtract.IGNORE, Config.get().getTracePropagationBehaviorExtract());
+    checkExtraction("ignore");
+  }
+
+  private static void checkExtraction(String topic) {
+    MessageExt first = new MessageExt();
+    first.setTopic(topic);
+    first.setBody(new byte[12]);
+    send(first);
+    MessageExt second = new MessageExt();
+    second.setTopic(topic);
+    second.setBody(new byte[12]);
+    setProperties(second, new HashMap<>(first.getProperties()));
+    consume(first, second);
+    new PollingConditions(TIMEOUT_SECONDS)
+        .eventually(() -> {
+          long hash = groups(topic, "out").findFirst().get().getHash();
+          assertEquals(2, count(topic, "in"));
+          assertTrue(groups(topic, "in").allMatch(g -> g.getParentHash() == hash));
+        });
+  }
+
+  @Test
   void batchEncodesEachChildAndSkipsEnvelope() throws Exception {
     Message first = new Message("orders", new byte[24]);
     Message second = new Message("orders", new byte[128]);
+    second.putUserProperty("DD-Pathway-Ctx-Base64", "upstream");
     Method batch = DefaultMQProducer.class.getDeclaredMethod("batch", Collection.class);
     batch.setAccessible(true);
     DefaultMQProducer producer = new DefaultMQProducer("producer");
@@ -134,14 +237,42 @@ class RocketMqDataStreamsForkedTest extends AbstractInstrumentationTest {
     assertEquals(2, decoded.size());
     for (Message message : decoded) {
       assertNotNull(message.getProperty(PROPAGATION_KEY_BASE64));
+      assertNull(message.getProperty("DD-Pathway-Ctx-Base64"));
     }
     assertNull(first.getProperty(PROPAGATION_KEY_BASE64));
     assertNull(second.getProperty(PROPAGATION_KEY_BASE64));
+    assertEquals("upstream", second.getProperty("DD-Pathway-Ctx-Base64"));
     // A second, standalone encode must not record another send.
     envelope.encode();
     send(envelope);
     new PollingConditions(TIMEOUT_SECONDS)
         .eventually(() -> assertEquals(2, count("orders", "out")));
+  }
+
+  @Test
+  void abortedBatchLeavesActivePathwayAndOriginalHeadersUntouched() throws Exception {
+    AgentSpan parent = startSpan("test", "parent");
+    try (ContextScope ignored = activateSpan(parent)) {
+      Message first = new Message("abort", new byte[32]);
+      Message second = new Message("abort", new byte[32]);
+      second.putUserProperty("DD-Pathway-Ctx-Base64", "original");
+      MessageBatch batch = MessageBatch.generateFromList(asList(first, second));
+      long original = parent.spanContext().getPathwayContext().getHash();
+      Integer previous = RocketMqSendState.beginBatch(1 << 20);
+      try {
+        RocketMqSendState pending = RocketMqSendState.injectBatch(batch);
+        assertNotNull(pending);
+        pending.finishBatch(false);
+      } finally {
+        RocketMqSendState.endBatch(previous);
+      }
+      assertEquals(original, parent.spanContext().getPathwayContext().getHash());
+      assertNull(first.getProperty(PROPAGATION_KEY_BASE64));
+      assertNull(second.getProperty(PROPAGATION_KEY_BASE64));
+      assertEquals("original", second.getProperty("DD-Pathway-Ctx-Base64"));
+    } finally {
+      parent.finish();
+    }
   }
 
   @Test

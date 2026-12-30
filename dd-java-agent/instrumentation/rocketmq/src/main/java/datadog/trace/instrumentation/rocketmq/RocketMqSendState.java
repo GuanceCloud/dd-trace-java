@@ -14,6 +14,8 @@ import datadog.trace.api.datastreams.StatsPoint;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import datadog.trace.bootstrap.instrumentation.api.AgentTracer;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
 import org.apache.rocketmq.common.message.Message;
 import org.apache.rocketmq.common.message.MessageAccessor;
 import org.apache.rocketmq.common.message.MessageBatch;
@@ -32,6 +34,7 @@ public final class RocketMqSendState {
   private final Message message;
   private final int size;
   private final String original;
+  private Map<String, String> variants;
   private boolean recorded;
   private StatsPoint pending;
 
@@ -69,7 +72,40 @@ public final class RocketMqSendState {
     }
   }
 
+  /** Only the canonical key goes on the wire. Restore forwarded headers after the last retry. */
+  static void inject(Message message, String encoded) {
+    RocketMqSendState state = CURRENT.get();
+    if (state == null || state.message != message) {
+      state = new RocketMqSendState(null, message);
+    }
+    state.putPathway(encoded);
+  }
+
+  private void putPathway(String encoded) {
+    Map<String, String> properties = message.getProperties();
+    if (properties != null) {
+      for (Map.Entry<String, String> entry : properties.entrySet()) {
+        String key = entry.getKey();
+        if (PROPAGATION_KEY_BASE64.equalsIgnoreCase(key) && !PROPAGATION_KEY_BASE64.equals(key)) {
+          if (variants == null) {
+            variants = new HashMap<>();
+          }
+          variants.put(key, entry.getValue());
+        }
+      }
+      if (variants != null) {
+        for (String key : variants.keySet()) {
+          MessageAccessor.clearProperty(message, key);
+        }
+      }
+    }
+    MessageAccessor.putProperty(message, PROPAGATION_KEY_BASE64, encoded);
+  }
+
   private void restore() {
+    if (variants != null) {
+      message.getProperties().putAll(variants);
+    }
     if (original == null) {
       MessageAccessor.clearProperty(message, PROPAGATION_KEY_BASE64);
     } else {
@@ -84,7 +120,7 @@ public final class RocketMqSendState {
 
   private static DataStreamsContext outbound(Message message, int size) {
     return DataStreamsContext.create(
-        DataStreamsTags.create(ROCKETMQ, OUTBOUND, message.getTopic()), 0, size);
+        DataStreamsTags.createBounded(ROCKETMQ, OUTBOUND, message.getTopic(), null), 0, size);
   }
 
   static DataStreamsContext checkpoint(Message message) {
@@ -140,31 +176,32 @@ public final class RocketMqSendState {
     }
     AgentDataStreamsMonitoring monitoring = AgentTracer.get().getDataStreamsMonitoring();
     AgentSpan span = activeSpan();
+    PathwayContext active = span == null ? null : span.spanContext().getPathwayContext();
+    PathwayContext parent = active == null ? null : active.fork();
     RocketMqSendState head = null;
     try {
       // RocketMQ requires all messages in a batch to have the same topic.
       DataStreamsTags tags = null;
       for (Message message : messages) {
         if (tags == null) {
-          tags = DataStreamsTags.create(ROCKETMQ, OUTBOUND, message.getTopic());
+          tags = DataStreamsTags.createBounded(ROCKETMQ, OUTBOUND, message.getTopic(), null);
         }
         RocketMqSendState state = new RocketMqSendState(head, message);
-        PathwayContext pathway =
-            span == null ? monitoring.newPathwayContext() : span.spanContext().getPathwayContext();
+        PathwayContext pathway = parent == null ? monitoring.newPathwayContext() : parent.fork();
         DataStreamsContext dsm = DataStreamsContext.create(tags, 0, state.size);
-        String encoded;
-        // Wait for the SDK to encode the batch before reporting its points.
-        synchronized (pathway) {
-          pathway.setCheckpoint(dsm, point -> state.pending = point);
-          encoded = pathway.encode();
-        }
+        // Commit only after the SDK has encoded every sibling successfully.
+        pathway.setCheckpoint(dsm, point -> state.pending = point);
+        String encoded = pathway.encode();
         if (encoded != null) {
-          MessageAccessor.putProperty(message, PROPAGATION_KEY_BASE64, encoded);
           head = state;
+          state.putPathway(encoded);
         }
       }
     } catch (Throwable ignored) {
-      // Return the partial list so the exit advice can still restore the application messages.
+      if (head != null) {
+        head.finishBatch(false);
+      }
+      return null;
     }
     return head;
   }

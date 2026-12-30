@@ -26,7 +26,7 @@ public class MessageImplInstrumentation extends InstrumenterModule.Tracing
   public static String CLASS_NAME = "";
 
   public MessageImplInstrumentation() {
-    super("rocketmq-5.0");
+    super("rocketmq-5.0", "rocketmq5", "rocketmq-client-java");
   }
 
   @Override

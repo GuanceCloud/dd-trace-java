@@ -11,6 +11,11 @@ public interface PathwayContext {
 
   long getHash();
 
+  /** Snapshot timing and loop-protection state for an independent branch of a message batch. */
+  default PathwayContext fork() {
+    return null;
+  }
+
   void setCheckpoint(DataStreamsContext context, Consumer<StatsPoint> pointConsumer);
 
   void saveStats(StatsPoint point);

@@ -2,13 +2,12 @@ package datadog.trace.instrumentation.pulsar;
 
 import static datadog.trace.agent.tooling.bytebuddy.matcher.HierarchyMatchers.implementsInterface;
 import static datadog.trace.agent.tooling.bytebuddy.matcher.NameMatchers.named;
-import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activateSpan;
 import static net.bytebuddy.matcher.ElementMatchers.isMethod;
+import static net.bytebuddy.matcher.ElementMatchers.isPublic;
 
 import datadog.context.ContextScope;
 import datadog.trace.agent.tooling.Instrumenter;
 import datadog.trace.bootstrap.InstrumentationContext;
-import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import net.bytebuddy.asm.Advice;
 import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.matcher.ElementMatcher;
@@ -36,30 +35,31 @@ public final class SendCallbackInstrumentation
   @Override
   public void methodAdvice(MethodTransformer transformer) {
     transformer.applyAdvice(
-        isMethod().and(named("sendComplete")), getClass().getName() + "$CallbackAdvice");
+        isMethod().and(isPublic()).and(named("sendComplete")),
+        getClass().getName() + "$CallbackAdvice");
   }
 
   public static final class CallbackAdvice {
     @Advice.OnMethodEnter(suppress = Throwable.class)
-    public static ContextScope enter(@Advice.This SendCallback callback) {
-      SendCompletion completion =
+    public static ContextScope enter(
+        @Advice.This SendCallback callback, @Advice.Local("completion") SendCompletion completion) {
+      completion =
           InstrumentationContext.get(SendCallback.class, SendCompletion.class).get(callback);
-      AgentSpan span = completion == null ? null : completion.span();
-      return span == null ? null : activateSpan(span);
+      if (completion != null && completion.isWrapped()) {
+        // CallbackWrapper already owns activation for this custom invocation.
+        completion = null;
+      }
+      return completion == null ? null : completion.enterCallback();
     }
 
     @Advice.OnMethodExit(onThrowable = Throwable.class, suppress = Throwable.class)
     public static void exit(
         @Advice.Enter ContextScope scope,
-        @Advice.This SendCallback callback,
+        @Advice.Local("completion") SendCompletion completion,
+        @Advice.Argument(0) Throwable error,
         @Advice.Thrown Throwable failure) {
-      if (scope != null) {
-        scope.close();
-        if (failure != null) {
-          InstrumentationContext.get(SendCallback.class, SendCompletion.class)
-              .get(callback)
-              .accept(null, failure);
-        }
+      if (completion != null) {
+        completion.exitCallback(scope, failure == null ? error : failure);
       }
     }
   }
