@@ -1,5 +1,7 @@
 package datadog.trace.instrumentation.pulsar;
 
+import static datadog.trace.agent.test.utils.TestContextStores.testContextStore;
+import static datadog.trace.api.datastreams.PathwayContext.PROPAGATION_KEY_BASE64;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activateSpan;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activeSpan;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.startSpan;
@@ -14,21 +16,42 @@ import datadog.context.ContextScope;
 import datadog.trace.agent.test.AbstractInstrumentationTest;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import java.lang.reflect.Proxy;
+import java.nio.ByteBuffer;
 import java.util.HashMap;
 import java.util.Map;
 import org.apache.pulsar.client.api.Message;
 import org.apache.pulsar.client.api.MessageId;
+import org.apache.pulsar.client.api.Schema;
+import org.apache.pulsar.client.impl.MessageImpl;
+import org.apache.pulsar.client.impl.SendCallback;
+import org.apache.pulsar.common.api.proto.MessageMetadata;
 import org.junit.jupiter.api.Test;
+import test.pulsar.PulsarCallback;
 
 class PulsarScopeTest extends AbstractInstrumentationTest {
+  @Test
+  void disabledDsmDoesNotAddPathwayProperties() {
+    MessageImpl<byte[]> message =
+        MessageImpl.create(new MessageMetadata(), ByteBuffer.allocate(16), Schema.BYTES, "orders");
+    ContextScope scope =
+        ProducerDecorator.start(
+            PulsarRequest.create(
+                message, ProducerData.create("pulsar://localhost:6650", "orders")));
+    AgentSpan send = AgentSpan.fromScope(scope);
+    scope.close();
+    send.finish();
+    assertFalse(
+        message.getMessageBuilder().getPropertiesList().stream()
+            .anyMatch(p -> PROPAGATION_KEY_BASE64.equals(p.getKey())));
+  }
+
   @Test
   void listenerPreservesBusinessExceptionAndParent() {
     IllegalStateException failure = new IllegalStateException("business failed");
     MessageListenerWrapper<String> listener =
-        new MessageListenerWrapper<>(
-            (c, m) -> {
-              throw failure;
-            });
+        new MessageListenerWrapper<>((c, m) -> {
+          throw failure;
+        });
     AgentSpan parent = startSpan("test", "parent");
     try (ContextScope ignored = activateSpan(parent)) {
       assertSame(
@@ -44,11 +67,10 @@ class PulsarScopeTest extends AbstractInstrumentationTest {
   void listenerSuccessRestoresParent() {
     Message<String> message = message();
     MessageListenerWrapper<String> listener =
-        new MessageListenerWrapper<>(
-            (c, m) -> {
-              assertSame(message, m);
-              assertNotNull(activeSpan());
-            });
+        new MessageListenerWrapper<>((c, m) -> {
+          assertSame(message, m);
+          assertNotNull(activeSpan());
+        });
     AgentSpan parent = startSpan("test", "parent");
     try (ContextScope ignored = activateSpan(parent)) {
       listener.received(null, message);
@@ -63,17 +85,17 @@ class PulsarScopeTest extends AbstractInstrumentationTest {
     org.apache.pulsar.client.impl.ProducerImpl<?> producer =
         new org.objenesis.ObjenesisStd()
             .newInstance(org.apache.pulsar.client.impl.ProducerImpl.class);
-    int storeId =
-        datadog.trace.bootstrap.FieldBackedContextStores.getContextStoreId(
-            "org.apache.pulsar.client.impl.ProducerImpl", ProducerData.class.getName());
-    datadog.trace.bootstrap.FieldBackedContextStores.getContextStore(storeId)
+    testContextStore(org.apache.pulsar.client.impl.ProducerImpl.class, ProducerData.class)
         .put(producer, ProducerData.create("pulsar://localhost:6650", "topic"));
     AgentSpan parent = startSpan("test", "parent");
     try (ContextScope ignored = activateSpan(parent)) {
       assertThrows(
-          IllegalArgumentException.class, () -> producer.sendAsync(message(), new Callback()));
+          IllegalArgumentException.class,
+          () -> producer.sendAsync(message(), new PulsarCallback()));
       assertSame(parent, activeSpan());
     } finally {
+      testContextStore(org.apache.pulsar.client.impl.ProducerImpl.class, ProducerData.class)
+          .remove(producer);
       parent.finish();
     }
     writer.waitForTraces(1);
@@ -89,41 +111,42 @@ class PulsarScopeTest extends AbstractInstrumentationTest {
           new java.util.concurrent.atomic.AtomicInteger();
       try (ContextScope ignored = activateSpan(parent)) {
         send = startSpan("pulsar", "topic send");
-        SendCallbackWrapper wrapper =
-            new SendCallbackWrapper(
-                send,
-                new Callback() {
+        PulsarCallback callback =
+            new PulsarCallback(
+                new Runnable() {
                   @Override
-                  public void sendComplete(Exception error) {
+                  public void run() {
                     assertSame(send, activeSpan());
                     calls.incrementAndGet();
                   }
                 });
+        SendCompletion completion = new SendCompletion(send);
+        testContextStore(SendCallback.class, SendCompletion.class).put(callback, completion);
         try (ContextScope sendScope = activateSpan(send)) {
-          if (inline) wrapper.sendComplete(null);
+          if (inline) callback.sendComplete(null);
         }
-        wrapper.onSendExit();
+        completion.onSendExit(callback, null);
         assertSame(parent, activeSpan());
         if (!inline) {
           java.util.concurrent.atomic.AtomicReference<Throwable> failure =
               new java.util.concurrent.atomic.AtomicReference<>();
           Thread worker =
-              new Thread(
-                  () -> {
-                    try {
-                      AgentSpan before = activeSpan();
-                      wrapper.sendComplete(null);
-                      assertSame(before, activeSpan());
-                    } catch (Throwable t) {
-                      failure.set(t);
-                    }
-                  });
+              new Thread(() -> {
+                try {
+                  AgentSpan before = activeSpan();
+                  callback.sendComplete(null);
+                  assertSame(before, activeSpan());
+                } catch (Throwable t) {
+                  failure.set(t);
+                }
+              });
           worker.start();
           worker.join(5000);
           assertFalse(worker.isAlive());
           assertNull(failure.get());
         }
         assertEquals(1, calls.get());
+        testContextStore(SendCallback.class, SendCompletion.class).remove(callback);
       } finally {
         parent.finish();
       }
@@ -139,25 +162,24 @@ class PulsarScopeTest extends AbstractInstrumentationTest {
     RuntimeException failure = new IllegalStateException("callback failed");
     try (ContextScope ignored = activateSpan(parent)) {
       AgentSpan send = startSpan("pulsar", "topic send");
-      SendCallbackWrapper wrapper =
-          new SendCallbackWrapper(
-              send,
-              new Callback() {
+      PulsarCallback callback =
+          new PulsarCallback(
+              new Runnable() {
                 @Override
-                public void sendComplete(Exception error) {
+                public void run() {
                   throw failure;
                 }
               });
-      wrapper.onSendExit();
+      SendCompletion completion = new SendCompletion(send);
+      testContextStore(SendCallback.class, SendCompletion.class).put(callback, completion);
+      completion.onSendExit(callback, null);
       assertSame(
-          failure, assertThrows(IllegalStateException.class, () -> wrapper.sendComplete(null)));
+          failure, assertThrows(IllegalStateException.class, () -> callback.sendComplete(null)));
       assertSame(parent, activeSpan());
+      assertFalse(callback.getFuture().isDone());
+      testContextStore(SendCallback.class, SendCompletion.class).remove(callback);
       AgentSpan rejected = startSpan("pulsar", "rejected send");
-      SendCallbackWrapper rejectedWrapper = new SendCallbackWrapper(rejected, new Callback());
-      try (ContextScope sendScope = activateSpan(rejected)) {
-        rejectedWrapper.onSendError(failure);
-      }
-      rejectedWrapper.onSendExit();
+      new SendCompletion(rejected).onSendExit(new PulsarCallback(), failure);
       assertSame(parent, activeSpan());
     } finally {
       parent.finish();
@@ -166,24 +188,16 @@ class PulsarScopeTest extends AbstractInstrumentationTest {
     assertEquals(3, writer.get(0).size());
   }
 
-  static class Callback implements org.apache.pulsar.client.impl.SendCallback {
-    public void sendComplete(Exception error) {}
-
-    public void addCallback(
-        org.apache.pulsar.client.impl.MessageImpl<?> message,
-        org.apache.pulsar.client.impl.SendCallback callback) {}
-
-    public org.apache.pulsar.client.impl.SendCallback getNextSendCallback() {
-      return null;
-    }
-
-    public org.apache.pulsar.client.impl.MessageImpl<?> getNextMessage() {
-      return null;
-    }
-
-    public java.util.concurrent.CompletableFuture<MessageId> getFuture() {
-      return null;
-    }
+  @Test
+  void batchFollowerFinishesOnItsOwnFutureWithoutSendComplete() throws Exception {
+    PulsarCallback callback = new PulsarCallback();
+    AgentSpan send = startSpan("pulsar", "batch send");
+    new SendCompletion(send).onSendExit(callback, null);
+    assertEquals(0, writer.size());
+    callback.getFuture().completeExceptionally(new IllegalStateException("send failed"));
+    writer.waitForTraces(1);
+    assertEquals(1, writer.get(0).size());
+    assertEquals(1, writer.get(0).get(0).getError());
   }
 
   @SuppressWarnings("unchecked")
@@ -201,6 +215,8 @@ class PulsarScopeTest extends AbstractInstrumentationTest {
                   return headers;
                 case "getTopicName":
                   return "topic";
+                case "size":
+                  return 1;
                 case "getData":
                   return new byte[] {1};
                 case "getMessageId":

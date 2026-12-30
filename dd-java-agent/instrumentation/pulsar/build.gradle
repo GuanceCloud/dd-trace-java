@@ -4,9 +4,18 @@ plugins {
 
 muzzle {
   pass {
+    name = "pulsar"
     group = "org.apache.pulsar"
     module = "pulsar-client"
-    versions = "[2.8.0,)"
+    versions = "[2.8.0,5.0.0)"
+    assertInverse = true
+  }
+  // The 5.x client relocates its implementation under org.apache.pulsar.shade.
+  pass {
+    name = "pulsar-shaded"
+    group = "org.apache.pulsar"
+    module = "pulsar-client"
+    versions = "[5.0.0,)"
     assertInverse = true
   }
 }
