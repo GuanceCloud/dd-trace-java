@@ -15,6 +15,7 @@ import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import datadog.trace.bootstrap.instrumentation.api.AgentTracer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -198,20 +199,26 @@ public final class RocketMqSendState {
   /** The broker merges the final envelope properties into each record before writing a short. */
   public static final class PreparedBatch {
     private final byte[] original;
+    private final byte[] snapshot;
     private final List<StatsPoint> points = new ArrayList<>();
-    private int maxChildBytes;
+    private final int maxChildBytes;
     private byte[] encoded;
     private boolean skipped;
 
-    private PreparedBatch(byte[] original) {
+    private PreparedBatch(byte[] original, int maxChildBytes) {
       this.original = original;
+      this.maxChildBytes = maxChildBytes;
+      // An earlier send hook can redact the SDK buffer in place, including on retries.
+      snapshot = original.clone();
     }
 
     private void apply(Message envelope) {
-      if (skipped || envelope.getBody() != original) {
+      if (skipped) {
         return;
       }
-      if (!propertiesFit(envelope, Short.MAX_VALUE - BROKER_PROPERTY_RESERVE - maxChildBytes)) {
+      if (envelope.getBody() != original
+          || !propertiesFit(envelope, Short.MAX_VALUE - BROKER_PROPERTY_RESERVE - maxChildBytes)
+          || !Arrays.equals(original, snapshot)) {
         skipped = true;
         return;
       }
@@ -228,19 +235,20 @@ public final class RocketMqSendState {
 
   /** Keep the SDK's validated bytes until trace injection reveals the actual envelope size. */
   public static PreparedBatch prepareBatch(MessageBatch messages, int limit) {
-    PreparedBatch batch = new PreparedBatch(messages.getBody());
+    int maxChildBytes = 0;
     long remaining = limit;
     for (Message message : messages) {
       int bytes = propertyBytes(message);
       if (bytes > Short.MAX_VALUE - BROKER_PROPERTY_RESERVE - PATHWAY_BYTES) {
         return null;
       }
-      batch.maxChildBytes = Math.max(batch.maxChildBytes, bytes + PATHWAY_BYTES);
+      maxChildBytes = Math.max(maxChildBytes, bytes + PATHWAY_BYTES);
       remaining -= (long) RECORD_HEADER_BYTES + bodySize(message) + bytes + PATHWAY_BYTES;
       if (remaining < 0) {
         return null;
       }
     }
+    PreparedBatch batch = new PreparedBatch(messages.getBody(), maxChildBytes);
     AgentDataStreamsMonitoring monitoring = AgentTracer.get().getDataStreamsMonitoring();
     AgentSpan span = activeSpan();
     PathwayContext active = span == null ? null : span.spanContext().getPathwayContext();

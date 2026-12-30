@@ -240,23 +240,67 @@ class RocketMqDataStreamsForkedTest extends AbstractInstrumentationTest {
   }
 
   @Test
-  void singleReservesBrokerSpaceAfterTraceInjectionAndPreservesForwardedKey() throws Exception {
-    String topic = "near-limit";
+  void batchKeepsInPlaceChangesMadeByEarlierSendHooks() throws Exception {
+    String topic = "redacted";
+    DefaultMQProducer producer = new DefaultMQProducer("producer");
+    SendMessageHook redact = mock(SendMessageHook.class);
+    doAnswer(
+            call -> {
+              SendMessageContext context = call.getArgument(0);
+              byte[] bytes = context.getMessage().getBody();
+              // The first record's body follows five ints in the classic SDK batch format.
+              bytes[5 * Integer.BYTES] = 0;
+              return null;
+            })
+        .when(redact)
+        .sendMessageBefore(any());
+    producer.getDefaultMQProducerImpl().registerSendMessageHook(redact);
+    MQClientAPIImpl transport = connect(producer, topic);
+    when(transport.sendMessage(any(), any(), any(), any(), anyLong(), any(), any(), any()))
+        .thenAnswer(invocation -> {
+          MessageBatch batch = invocation.getArgument(2);
+          List<Message> children = MessageDecoder.decodeMessages(ByteBuffer.wrap(batch.getBody()));
+          assertArrayEquals(new byte[] {0, 2}, children.get(0).getBody());
+          assertNull(children.get(0).getProperty(PROPAGATION_KEY_BASE64));
+          SendResult result = new SendResult();
+          result.setSendStatus(SendStatus.SEND_OK);
+          return result;
+        });
+    producer.send(asList(new Message(topic, new byte[] {1, 2}), new Message(topic, new byte[2])));
+    forwarded("redaction-barrier");
+    new PollingConditions(TIMEOUT_SECONDS)
+        .eventually(() -> assertEquals(1, count("redaction-barrier", "out")));
+    assertEquals(0, count(topic, "out"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void singleReservesBrokerSpaceAfterTraceInjectionAndPreservesForwardedKey(boolean growOnRetry)
+      throws Exception {
+    String topic = growOnRetry ? "near-limit-retry" : "near-limit";
     DefaultMQProducer producer = new DefaultMQProducer("producer");
     MQClientAPIImpl transport = connect(producer, topic);
     Message message = new Message(topic, new byte[16]);
     String business = new String(new char[10600]).replace('\0', '界');
-    message.putUserProperty("K", business);
+    if (!growOnRetry) {
+      message.putUserProperty("K", business);
+    }
     message.putUserProperty("DD-Pathway-Ctx-Base64", "forwarded");
     List<Integer> attempts = new ArrayList<>();
     when(transport.sendMessage(any(), any(), any(), any(), anyLong(), any(), any(), any()))
         .thenAnswer(invocation -> {
           Message sent = invocation.getArgument(2);
-          assertEquals(business, sent.getProperty("K"));
           assertNotNull(sent.getProperty("x-datadog-trace-id"));
           assertTrue(propertyBytes(sent) <= Short.MAX_VALUE);
-          assertEquals("forwarded", sent.getProperty("DD-Pathway-Ctx-Base64"));
-          assertNull(sent.getProperty(PROPAGATION_KEY_BASE64));
+          if (growOnRetry && attempts.isEmpty()) {
+            assertNotNull(sent.getProperty(PROPAGATION_KEY_BASE64));
+            assertNull(sent.getProperty("DD-Pathway-Ctx-Base64"));
+            sent.putUserProperty("K", business);
+          } else {
+            assertEquals(business, sent.getProperty("K"));
+            assertEquals("forwarded", sent.getProperty("DD-Pathway-Ctx-Base64"));
+            assertNull(sent.getProperty(PROPAGATION_KEY_BASE64));
+          }
           attempts.add(propertyBytes(sent));
           if (attempts.size() == 1) {
             throw new RemotingConnectException("retry");
@@ -268,10 +312,13 @@ class RocketMqDataStreamsForkedTest extends AbstractInstrumentationTest {
     assertEquals(SendStatus.SEND_OK, producer.send(message).getSendStatus());
     assertEquals(2, attempts.size());
     assertEquals("forwarded", message.getProperty("DD-Pathway-Ctx-Base64"));
-    forwarded("single-barrier");
+    String barrier = topic + "-barrier";
+    forwarded(barrier);
     new PollingConditions(TIMEOUT_SECONDS)
-        .eventually(() -> assertEquals(1, count("single-barrier", "out")));
-    assertEquals(0, count(topic, "out"));
+        .eventually(() -> {
+          assertEquals(1, count(barrier, "out"));
+          assertEquals(growOnRetry ? 1 : 0, count(topic, "out"));
+        });
   }
 
   private static void setProducerField(DefaultMQProducerImpl impl, String name, Object value)
