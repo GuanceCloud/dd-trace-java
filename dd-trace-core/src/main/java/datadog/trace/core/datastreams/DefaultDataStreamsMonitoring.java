@@ -12,6 +12,7 @@ import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activeSpan
 import static datadog.trace.util.AgentThreadFactory.AgentThread.DATA_STREAMS_MONITORING;
 import static datadog.trace.util.AgentThreadFactory.THREAD_JOIN_TIMOUT_MS;
 import static datadog.trace.util.AgentThreadFactory.newAgentThread;
+import static java.util.Collections.singletonList;
 
 import datadog.common.queue.Queues;
 import datadog.communication.ddagent.DDAgentFeaturesDiscovery;
@@ -457,6 +458,11 @@ public class DefaultDataStreamsMonitoring implements DataStreamsMonitoring, Even
                   getStatsBucket(
                       statsPoint.getTimestampNanos(), statsPoint.getServiceNameOverride());
               statsBucket.addPoint(statsPoint);
+              StatsBucket batch = statsBucket.drainFullMqBatch();
+              if (batch != null) {
+                payloadWriter.writePayload(
+                    singletonList(batch), statsPoint.getServiceNameOverride());
+              }
             } else if (payload instanceof Backlog) {
               Backlog backlog = (Backlog) payload;
               StatsBucket statsBucket =

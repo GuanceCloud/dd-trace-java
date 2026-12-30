@@ -13,6 +13,10 @@ import java.util.List;
 import java.util.Map;
 
 public class StatsBucket {
+  // Each distinct upstream path keeps three histograms until the reporting interval ends.
+  static final int MAX_MQ_GROUPS = 1024;
+  private List<Long> mqGroupKeys;
+
   private final long startTimeNanos;
   private final long bucketDurationNanos;
   private final Map<Long, StatsGroup> hashToGroup = new HashMap<>();
@@ -30,16 +34,37 @@ public class StatsBucket {
     // we want to perform aggregation per dataset, to allow
     // lower-level granularity and unblock dataset name manipulations on the backend
     // without affecting the precision.
-    hashToGroup
-        .computeIfAbsent(
-            statsPoint.getAggregationHash(),
-            hash ->
-                new StatsGroup(
-                    statsPoint.getTags(), statsPoint.getHash(), statsPoint.getParentHash()))
-        .add(
-            statsPoint.getPathwayLatencyNano(),
-            statsPoint.getEdgeLatencyNano(),
-            statsPoint.getPayloadSizeBytes());
+    Long key = statsPoint.getAggregationHash();
+    StatsGroup group = hashToGroup.get(key);
+    if (group == null) {
+      DataStreamsTags tags = statsPoint.getTags();
+      group = new StatsGroup(tags, statsPoint.getHash(), statsPoint.getParentHash());
+      hashToGroup.put(key, group);
+      if ("type:rocketmq".equals(tags.getType()) || "type:pulsar".equals(tags.getType())) {
+        if (mqGroupKeys == null) {
+          mqGroupKeys = new ArrayList<>();
+        }
+        mqGroupKeys.add(key);
+      }
+    }
+    group.add(
+        statsPoint.getPathwayLatencyNano(),
+        statsPoint.getEdgeLatencyNano(),
+        statsPoint.getPayloadSizeBytes());
+  }
+
+  /** Split only the two MQ integrations, keeping other data and the newest group in this window. */
+  StatsBucket drainFullMqBatch() {
+    if (mqGroupKeys == null || mqGroupKeys.size() <= MAX_MQ_GROUPS) {
+      return null;
+    }
+    StatsBucket batch = new StatsBucket(startTimeNanos, bucketDurationNanos);
+    for (int i = 0; i < MAX_MQ_GROUPS; i++) {
+      Long key = mqGroupKeys.get(i);
+      batch.hashToGroup.put(key, hashToGroup.remove(key));
+    }
+    mqGroupKeys.subList(0, MAX_MQ_GROUPS).clear();
+    return batch;
   }
 
   public void addBacklog(Backlog backlog) {

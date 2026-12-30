@@ -4,6 +4,7 @@ import static datadog.trace.api.datastreams.DataStreamsTransactionExtractor.Type
 import static datadog.trace.core.datastreams.DefaultDataStreamsMonitoring.FEATURE_CHECK_INTERVAL_NANOS;
 import static datadog.trace.core.datastreams.DefaultDataStreamsMonitoringTestBridge.getThreadState;
 import static datadog.trace.core.datastreams.DefaultDataStreamsMonitoringTestBridge.isInboxEmpty;
+import static datadog.trace.core.datastreams.StatsBucket.MAX_MQ_GROUPS;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -196,6 +197,60 @@ public class DefaultDataStreamsMonitoringTest extends DDCoreJavaSpecification {
         });
 
     assertEquals(keyValue, extracted[0]);
+  }
+
+  @Test
+  void highCardinalityMqPathsAreWrittenInBoundedBatches() throws InterruptedException {
+    ControllableTimeSource time = new ControllableTimeSource();
+    CapturingPayloadWriter writer = new CapturingPayloadWriter();
+    TraceConfig config = stubTraceConfig(true);
+    DefaultDataStreamsMonitoring monitoring =
+        new DefaultDataStreamsMonitoring(
+            mock(Sink.class),
+            stubFeatures(true),
+            time,
+            () -> config,
+            writer,
+            DEFAULT_BUCKET_DURATION_NANOS);
+    DataStreamsTags rocket = DataStreamsTags.create("rocketmq", null, "orders", "stock", null);
+    DataStreamsTags pulsar = DataStreamsTags.create("pulsar", null, "orders", "stock", null);
+    DataStreamsTags kafka = DataStreamsTags.create("kafka", null, "orders", "stock", null);
+    long now = time.getCurrentTimeNanos();
+    monitoring.start();
+    try {
+      StatsPoint other = new StatsPoint(kafka, 0, 0, 0, now, 1, 1, 1, "service");
+      monitoring.add(other);
+      for (int i = 1; i <= 2 * MAX_MQ_GROUPS + 1; i++) {
+        DataStreamsTags tags = i <= MAX_MQ_GROUPS ? rocket : pulsar;
+        monitoring.add(new StatsPoint(tags, i, i, i, now, 1, 1, 1, "service"));
+        // Avoid testing the independent, bounded producer queue here.
+        if (i % 256 == 0) {
+          awaitIdle(monitoring);
+        }
+      }
+      monitoring.add(other);
+      awaitBuckets(monitoring, writer, 2);
+      for (int i = 0; i < 2; i++) {
+        StatsBucket batch = writer.buckets.get(i);
+        assertEquals(MAX_MQ_GROUPS, batch.getGroups().size());
+        assertEquals(DEFAULT_BUCKET_DURATION_NANOS, batch.getBucketDurationNanos());
+        String expected = i == 0 ? "type:rocketmq" : "type:pulsar";
+        assertTrue(
+            batch.getGroups().stream().allMatch(g -> expected.equals(g.getTags().getType())));
+      }
+      time.advance(DEFAULT_BUCKET_DURATION_NANOS);
+      monitoring.report();
+      awaitBuckets(monitoring, writer, 3);
+      Collection<StatsGroup> tail = writer.buckets.get(2).getGroups();
+      assertEquals(2, tail.size());
+      assertTrue(
+          tail.stream()
+              .anyMatch(g -> g.getTags() == kafka && g.getPathwayLatency().getCount() == 2));
+      assertTrue(tail.stream().anyMatch(g -> g.getParentHash() == 2 * MAX_MQ_GROUPS + 1));
+    } finally {
+      monitoring.close();
+      writer.close();
+    }
   }
 
   @Test
