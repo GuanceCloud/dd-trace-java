@@ -2,6 +2,7 @@ package datadog.trace.instrumentation.pulsar;
 
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activateSpan;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.startSpan;
+import static datadog.trace.instrumentation.pulsar.UrlParser.parseUrl;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -39,12 +40,12 @@ class PulsarFutureTest extends AbstractInstrumentationTest {
 
   @Test
   void omitsAmbiguousAddressesAndSupportsIpv6() {
-    assertNull(UrlParser.parseUrl("pulsar://first:6650,user:secret@second:6650"));
-    assertNull(UrlParser.parseUrl("pulsar://first;second"));
-    assertNull(UrlParser.parseUrl("pulsar://user:secret@bad host"));
-    assertNull(UrlParser.parseUrl("pulsar://host:99999"));
-    assertNull(UrlParser.parseUrl(null));
-    UrlData broker = UrlParser.parseUrl("pulsar://user@[::1]?token=private");
+    assertNull(parseUrl("pulsar://first:6650,user:secret@second:6650"));
+    assertNull(parseUrl("pulsar://first;second"));
+    assertNull(parseUrl("pulsar://user:secret@bad host"));
+    assertNull(parseUrl("pulsar://host:99999"));
+    assertNull(parseUrl(null));
+    UrlData broker = parseUrl("pulsar://user@[::1]?token=private");
     assertEquals("[::1]", broker.getHost());
     assertNull(broker.getPort());
   }
@@ -94,6 +95,28 @@ class PulsarFutureTest extends AbstractInstrumentationTest {
     assertTrue(DATA.observeAsync(pending, true).completeExceptionally(timeout));
     assertSame(timeout, assertThrows(CompletionException.class, pending::join).getCause());
     assertFalse(pending.complete(message(false)));
+    assertTrue(writer.isEmpty());
+  }
+
+  @Test
+  void forcedCompletionCannotLeaveAPooledReceivePending() {
+    CompletableFuture<Message<?>> source = new CompletableFuture<>();
+    CompletableFuture<Message<?>> delivery = DATA.observeAsync(source, true);
+    TimeoutException error = new TimeoutException();
+    delivery.obtrudeException(error);
+    assertSame(error, assertThrows(CompletionException.class, source::join).getCause());
+    assertFalse(source.complete(message(false)));
+
+    CompletableFuture<Message<?>> next = new CompletableFuture<>();
+    DATA.observeAsync(next, true).obtrudeValue(null);
+    assertFalse(next.complete(message(false)));
+    assertNull(next.join());
+
+    CompletableFuture<Message<?>> last = new CompletableFuture<>();
+    PooledReceive<?> pending = (PooledReceive<?>) DATA.observeAsync(last, true);
+    assertSame(pending, pending.completeAsync(() -> null, Runnable::run));
+    assertFalse(last.complete(message(false)));
+    assertNull(pending.join());
     assertTrue(writer.isEmpty());
   }
 

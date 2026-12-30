@@ -15,7 +15,9 @@ import java.util.Map;
 public class StatsBucket {
   // Each distinct upstream path keeps three histograms until the reporting interval ends.
   static final int MAX_MQ_GROUPS = 1024;
-  private List<Long> mqGroupKeys;
+  private int rocketMqGroups;
+  private int pulsarGroups;
+  private long droppedMqPoints;
 
   private final long startTimeNanos;
   private final long bucketDurationNanos;
@@ -38,14 +40,12 @@ public class StatsBucket {
     StatsGroup group = hashToGroup.get(key);
     if (group == null) {
       DataStreamsTags tags = statsPoint.getTags();
+      if (!admitGroup(tags)) {
+        droppedMqPoints++;
+        return;
+      }
       group = new StatsGroup(tags, statsPoint.getHash(), statsPoint.getParentHash());
       hashToGroup.put(key, group);
-      if ("type:rocketmq".equals(tags.getType()) || "type:pulsar".equals(tags.getType())) {
-        if (mqGroupKeys == null) {
-          mqGroupKeys = new ArrayList<>();
-        }
-        mqGroupKeys.add(key);
-      }
     }
     group.add(
         statsPoint.getPathwayLatencyNano(),
@@ -53,18 +53,27 @@ public class StatsBucket {
         statsPoint.getPayloadSizeBytes());
   }
 
-  /** Split only the two MQ integrations, keeping other data and the newest group in this window. */
-  StatsBucket drainFullMqBatch() {
-    if (mqGroupKeys == null || mqGroupKeys.size() <= MAX_MQ_GROUPS) {
-      return null;
+  /** Keep existing paths stable without forcing a synchronous write on the DSM inbox thread. */
+  private boolean admitGroup(DataStreamsTags tags) {
+    if (tags.getIsManual() != null) {
+      return true;
     }
-    StatsBucket batch = new StatsBucket(startTimeNanos, bucketDurationNanos);
-    for (int i = 0; i < MAX_MQ_GROUPS; i++) {
-      Long key = mqGroupKeys.get(i);
-      batch.hashToGroup.put(key, hashToGroup.remove(key));
+    if ("type:rocketmq".equals(tags.getType())) {
+      if (rocketMqGroups >= MAX_MQ_GROUPS) {
+        return false;
+      }
+      rocketMqGroups++;
+    } else if ("type:pulsar".equals(tags.getType())) {
+      if (pulsarGroups >= MAX_MQ_GROUPS) {
+        return false;
+      }
+      pulsarGroups++;
     }
-    mqGroupKeys.subList(0, MAX_MQ_GROUPS).clear();
-    return batch;
+    return true;
+  }
+
+  long getDroppedMqPoints() {
+    return droppedMqPoints;
   }
 
   public void addBacklog(Backlog backlog) {

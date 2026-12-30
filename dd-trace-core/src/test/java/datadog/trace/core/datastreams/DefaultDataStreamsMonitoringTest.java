@@ -200,57 +200,36 @@ public class DefaultDataStreamsMonitoringTest extends DDCoreJavaSpecification {
   }
 
   @Test
-  void highCardinalityMqPathsAreWrittenInBoundedBatches() throws InterruptedException {
-    ControllableTimeSource time = new ControllableTimeSource();
-    CapturingPayloadWriter writer = new CapturingPayloadWriter();
-    TraceConfig config = stubTraceConfig(true);
-    DefaultDataStreamsMonitoring monitoring =
-        new DefaultDataStreamsMonitoring(
-            mock(Sink.class),
-            stubFeatures(true),
-            time,
-            () -> config,
-            writer,
-            DEFAULT_BUCKET_DURATION_NANOS);
+  void highCardinalityMqPathsKeepAdmittedGroupsUntilTheWindowEnds() {
+    StatsBucket bucket = new StatsBucket(0, DEFAULT_BUCKET_DURATION_NANOS);
     DataStreamsTags rocket = DataStreamsTags.create("rocketmq", null, "orders", "stock", null);
     DataStreamsTags pulsar = DataStreamsTags.create("pulsar", null, "orders", "stock", null);
     DataStreamsTags kafka = DataStreamsTags.create("kafka", null, "orders", "stock", null);
-    long now = time.getCurrentTimeNanos();
-    monitoring.start();
-    try {
-      StatsPoint other = new StatsPoint(kafka, 0, 0, 0, now, 1, 1, 1, "service");
-      monitoring.add(other);
-      for (int i = 1; i <= 2 * MAX_MQ_GROUPS + 1; i++) {
-        DataStreamsTags tags = i <= MAX_MQ_GROUPS ? rocket : pulsar;
-        monitoring.add(new StatsPoint(tags, i, i, i, now, 1, 1, 1, "service"));
-        // Avoid testing the independent, bounded producer queue here.
-        if (i % 256 == 0) {
-          awaitIdle(monitoring);
-        }
+    DataStreamsTags manual =
+        DataStreamsTags.createManual("rocketmq", DataStreamsTags.Direction.INBOUND, "orders");
+    int paths = MAX_MQ_GROUPS + 1;
+    int cycles = 4;
+    for (int cycle = 0; cycle < cycles; cycle++) {
+      for (int i = 1; i <= paths; i++) {
+        bucket.addPoint(new StatsPoint(rocket, i, i, i, 0, 1, 1, 1, "service"));
+        bucket.addPoint(new StatsPoint(pulsar, i, i, paths + i, 0, 1, 1, 1, "service"));
       }
-      monitoring.add(other);
-      awaitBuckets(monitoring, writer, 2);
-      for (int i = 0; i < 2; i++) {
-        StatsBucket batch = writer.buckets.get(i);
-        assertEquals(MAX_MQ_GROUPS, batch.getGroups().size());
-        assertEquals(DEFAULT_BUCKET_DURATION_NANOS, batch.getBucketDurationNanos());
-        String expected = i == 0 ? "type:rocketmq" : "type:pulsar";
-        assertTrue(
-            batch.getGroups().stream().allMatch(g -> expected.equals(g.getTags().getType())));
-      }
-      time.advance(DEFAULT_BUCKET_DURATION_NANOS);
-      monitoring.report();
-      awaitBuckets(monitoring, writer, 3);
-      Collection<StatsGroup> tail = writer.buckets.get(2).getGroups();
-      assertEquals(2, tail.size());
-      assertTrue(
-          tail.stream()
-              .anyMatch(g -> g.getTags() == kafka && g.getPathwayLatency().getCount() == 2));
-      assertTrue(tail.stream().anyMatch(g -> g.getParentHash() == 2 * MAX_MQ_GROUPS + 1));
-    } finally {
-      monitoring.close();
-      writer.close();
+      bucket.addPoint(new StatsPoint(kafka, 0, 0, 0, 0, 1, 1, 1, "service"));
+      bucket.addPoint(new StatsPoint(manual, -1, 0, -1, 0, 1, 1, 1, "service"));
     }
+    assertEquals(2 * MAX_MQ_GROUPS + 2, bucket.getGroups().size());
+    assertEquals(2 * cycles, bucket.getDroppedMqPoints());
+    assertTrue(
+        bucket.getGroups().stream().allMatch(g -> g.getPathwayLatency().getCount() == cycles));
+    assertTrue(bucket.getGroups().stream().noneMatch(g -> g.getParentHash() == paths));
+
+    StatsBucket next =
+        new StatsBucket(DEFAULT_BUCKET_DURATION_NANOS, DEFAULT_BUCKET_DURATION_NANOS);
+    next.addPoint(
+        new StatsPoint(
+            rocket, paths, paths, paths, DEFAULT_BUCKET_DURATION_NANOS, 1, 1, 1, "service"));
+    assertEquals(1, next.getGroups().size());
+    assertEquals(0, next.getDroppedMqPoints());
   }
 
   @Test
