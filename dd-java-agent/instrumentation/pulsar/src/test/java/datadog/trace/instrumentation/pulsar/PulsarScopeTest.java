@@ -19,6 +19,8 @@ import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
 import org.apache.pulsar.client.api.Message;
 import org.apache.pulsar.client.api.MessageId;
 import org.apache.pulsar.client.api.Schema;
@@ -229,6 +231,49 @@ class PulsarScopeTest extends AbstractInstrumentationTest {
     one.sendComplete(null);
     assertEquals(2, writer.size());
     assertEquals(0, writer.get(1).get(0).getError());
+  }
+
+  @Test
+  void reusedCallbackTracksDistinctBatchFuturesAndNonconsecutiveSharing() {
+    CompletableFuture<MessageId> shared = new CompletableFuture<>();
+    AtomicReference<CompletableFuture<MessageId>> current = new AtomicReference<>(shared);
+    SendCallback callback =
+        (SendCallback)
+            Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[] {SendCallback.class},
+                (proxy, method, args) ->
+                    "getFuture".equals(method.getName()) ? current.get() : null);
+    SendCallback first = sendWith(callback, "first");
+    CompletableFuture<MessageId> unique = new CompletableFuture<>();
+    current.set(unique);
+    sendWith(callback, "unique");
+    current.set(shared);
+    SendCallback third = sendWith(callback, "third");
+    shared.complete(MessageId.latest);
+    assertEquals(0, writer.size());
+    unique.complete(MessageId.latest);
+    assertEquals(1, writer.size());
+    assertEquals("unique", writer.get(0).get(0).getOperationName().toString());
+    third.sendComplete(null);
+    first.sendComplete(new IllegalStateException("failed"));
+    assertEquals(3, writer.size());
+    assertEquals(1, writer.get(2).get(0).getError());
+
+    CompletableFuture<MessageId> next = new CompletableFuture<>();
+    current.set(next);
+    sendWith(callback, "next");
+    next.completeExceptionally(new IllegalStateException("late failure"));
+    assertEquals(4, writer.size());
+    assertEquals(1, writer.get(3).get(0).getError());
+  }
+
+  private static SendCallback sendWith(SendCallback callback, String operation) {
+    SendCompletion completion = new SendCompletion(startSpan("pulsar", operation));
+    SendCallback bound =
+        completion.bind(callback, testContextStore(SendCallback.class, SendCompletion.class));
+    completion.onSendExit(bound, null, null);
+    return bound;
   }
 
   @Test

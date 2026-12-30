@@ -45,10 +45,6 @@ public final class SendCallbackInstrumentation
         @Advice.This SendCallback callback, @Advice.Local("completion") SendCompletion completion) {
       completion =
           InstrumentationContext.get(SendCallback.class, SendCompletion.class).get(callback);
-      if (completion != null && completion.isWrapped()) {
-        // CallbackWrapper already owns activation for this custom invocation.
-        completion = null;
-      }
       return completion == null ? null : completion.enterCallback();
     }
 

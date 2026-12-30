@@ -1,14 +1,21 @@
 package datadog.trace.instrumentation.pulsar;
 
 import datadog.context.ContextScope;
+import datadog.trace.bootstrap.WeakMap;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.util.concurrent.CompletableFuture;
+import org.apache.pulsar.client.api.MessageId;
 import org.apache.pulsar.client.impl.SendCallback;
 
 /** Custom callbacks may be reused. A per-send proxy handles both Pulsar sendComplete signatures. */
 final class CallbackWrapper implements InvocationHandler {
+  private static final WeakMap<CompletableFuture<MessageId>, WeakReference<SendCompletion>> OWNERS =
+      WeakMap.Supplier.newWeakMap();
+
   private final SendCallback delegate;
   private final SendCompletion completion;
 
@@ -23,6 +30,24 @@ final class CallbackWrapper implements InvocationHandler {
             SendCallback.class.getClassLoader(),
             new Class<?>[] {SendCallback.class},
             new CallbackWrapper(callback, completion));
+  }
+
+  /**
+   * Claim the actual future before Pulsar can complete it inline, even for alternating callbacks.
+   */
+  static void observe(CompletableFuture<MessageId> future, SendCompletion completion) {
+    WeakReference<SendCompletion> claim = new WeakReference<>(completion);
+    OWNERS.putIfAbsent(future, claim);
+    WeakReference<SendCompletion> owner = OWNERS.get(future);
+    if (owner == claim) {
+      future.whenComplete(completion);
+    } else {
+      // A shared future cannot identify which send completed. Only the wrappers can.
+      SendCompletion previous = owner.get();
+      if (previous != null) {
+        previous.disownFuture();
+      }
+    }
   }
 
   @Override

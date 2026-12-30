@@ -21,7 +21,7 @@ public final class SendCompletion
   private boolean completed;
   private int scopes = 1;
   private boolean wrapped;
-  private volatile boolean reused;
+  private volatile boolean sharedFuture;
 
   public SendCompletion(AgentSpan span) {
     pending = span;
@@ -37,11 +37,13 @@ public final class SendCompletion
       }
       SendCallback proxy = CallbackWrapper.wrap(callback, this);
       wrapped = true;
-      SendCompletion first = store.getOrPut(callback, this);
-      if (first != this) {
-        // Revoke future ownership before another send can complete it inline.
-        first.reused = true;
-        reused = true;
+      try {
+        CompletableFuture<MessageId> future = callback.getFuture();
+        if (future != null && !future.isDone()) {
+          CallbackWrapper.observe(future, this);
+        }
+      } catch (Throwable ignored) {
+        // Custom callbacks may only signal completion through sendComplete.
       }
       return proxy;
     } catch (Throwable ignored) {
@@ -50,22 +52,21 @@ public final class SendCompletion
     }
   }
 
-  public boolean isWrapped() {
-    return wrapped;
+  void disownFuture() {
+    sharedFuture = true;
   }
 
   /** A batch only invokes the first sendComplete, but every message has its own future. */
   public void onSendExit(SendCallback callback, Throwable error, ContextScope scope) {
     try {
-      // Only per-send callbacks can use their future as a batch completion signal.
-      if (error == null && !reused) {
+      if (error == null && !wrapped) {
         CompletableFuture<MessageId> future = callback.getFuture();
         if (future != null) {
           future.whenComplete(this);
         }
       }
     } catch (Throwable ignored) {
-      // Custom callbacks may only signal completion through sendComplete.
+      // Keep sendComplete as the fallback if the future is unavailable.
     } finally {
       close(scope, error, error != null);
     }
@@ -104,7 +105,7 @@ public final class SendCompletion
 
   @Override
   public void accept(MessageId id, Throwable error) {
-    if (!reused) {
+    if (!sharedFuture) {
       signal(error, true, false);
     }
   }
