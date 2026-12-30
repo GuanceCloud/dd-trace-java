@@ -77,7 +77,7 @@ public final class ProducerImplInstrumentation
 
       PulsarRequest request = PulsarRequest.create(message, producerData);
 
-      ContextScope scope = ProducerDecorator.start(request);
+      ContextScope scope = ProducerDecorator.start(request, producer);
 
       completion = new SendCompletion(spanFromScope(scope));
       callback =

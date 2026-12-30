@@ -32,6 +32,7 @@ import org.apache.pulsar.client.api.Consumer;
 import org.apache.pulsar.client.api.Message;
 import org.apache.pulsar.client.api.Messages;
 import org.apache.pulsar.client.api.Schema;
+import org.apache.pulsar.client.impl.ClientCnx;
 import org.apache.pulsar.client.impl.MessageIdImpl;
 import org.apache.pulsar.client.impl.MessageImpl;
 import org.apache.pulsar.client.impl.conf.ConsumerConfigurationData;
@@ -39,6 +40,8 @@ import org.apache.pulsar.common.api.proto.MessageMetadata;
 import org.apache.pulsar.shade.io.netty.buffer.Unpooled;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @WithConfig(key = DATA_STREAMS_ENABLED, value = "true")
 @WithConfig(key = "trace.pulsar.analytics.enabled", value = "true")
@@ -52,6 +55,52 @@ class PulsarDataStreamsForkedTest extends AbstractInstrumentationTest {
   @BeforeAll
   static void useDDSketch() {
     Histograms.register(DDSketchHistograms.FACTORY);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void nearLimitSendKeepsBodyAndHeadersWithoutAdvancingPathway(boolean largeBody) {
+    String topic = "limited";
+    MessageMetadata metadata =
+        new MessageMetadata()
+            .setProducerName("producer")
+            .setSequenceId(1)
+            .setPublishTime(System.currentTimeMillis());
+    String value = largeBody ? "preserved" : new String(new char[2048]).replace('\0', '界');
+    metadata.addProperty().setKey("application").setValue(value);
+    if (!largeBody) {
+      metadata.addProperty().setKey(PROPAGATION_KEY_BASE64).setValue("forwarded");
+    }
+    // Leave space for the tracing headers, but not for an additional SDK metadata reserve.
+    int payload = ClientCnx.getMaxMessageSize() - metadata.getSerializedSize() - 768;
+    MessageImpl<byte[]> message =
+        MessageImpl.create(metadata, ByteBuffer.allocate(payload), Schema.BYTES, topic);
+    ContextScope scope = ProducerDecorator.start(PulsarRequest.create(message));
+    AgentSpan send = AgentSpan.fromScope(scope);
+    try {
+      MessageMetadata wire = message.getMessageBuilder();
+      assertTrue((long) wire.getSerializedSize() + message.size() <= ClientCnx.getMaxMessageSize());
+      assertEquals(value, wire.getPropertyAt(0).getValue());
+      assertTrue(
+          wire.getPropertiesList().stream().anyMatch(p -> "x-datadog-trace-id".equals(p.getKey())));
+      assertEquals(
+          largeBody ? null : "forwarded",
+          wire.getPropertiesList().stream()
+              .filter(p -> PROPAGATION_KEY_BASE64.equals(p.getKey()))
+              .map(p -> p.getValue())
+              .findFirst()
+              .orElse(null));
+      assertEquals(0, send.spanContext().getPathwayContext().getHash());
+    } finally {
+      scope.close();
+      send.finish();
+    }
+    publish("after-limit", 16);
+    new PollingConditions(TIMEOUT_SECONDS).eventually(() -> group("after-limit", "out"));
+    assertTrue(
+        dsmWriter.getGroups().stream()
+            .noneMatch(
+                g -> g.getTags().hasAllTags(new String[] {"type:pulsar", "topic:" + topic})));
   }
 
   @Test

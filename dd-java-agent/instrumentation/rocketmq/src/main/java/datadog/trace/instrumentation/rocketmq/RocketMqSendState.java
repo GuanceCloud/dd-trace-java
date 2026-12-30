@@ -14,7 +14,9 @@ import datadog.trace.api.datastreams.StatsPoint;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import datadog.trace.bootstrap.instrumentation.api.AgentTracer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.apache.rocketmq.common.message.Message;
 import org.apache.rocketmq.common.message.MessageAccessor;
@@ -24,7 +26,8 @@ import org.apache.rocketmq.common.message.MessageDecoder;
 /** The synchronous SDK send loop owns compression and retries, even for async sends. */
 public final class RocketMqSendState {
   private static final ThreadLocal<RocketMqSendState> CURRENT = new ThreadLocal<>();
-  private static final ThreadLocal<Integer> BATCH_LIMIT = new ThreadLocal<>();
+  // The client cannot see broker additions such as region, cluster, trace flags and property CRC.
+  private static final int BROKER_PROPERTY_RESERVE = 1024;
   // MessageDecoder.encodeMessage writes five ints and a signed short per record.
   private static final int RECORD_HEADER_BYTES = 5 * Integer.BYTES + Short.BYTES;
   // Reserve the maximum Base64 pathway length plus both SDK property separators.
@@ -36,7 +39,8 @@ public final class RocketMqSendState {
   private final String original;
   private Map<String, String> variants;
   private boolean recorded;
-  private StatsPoint pending;
+  private boolean skipped;
+  private PreparedBatch batch;
 
   private RocketMqSendState(RocketMqSendState previous, Message message) {
     this.previous = previous;
@@ -67,7 +71,11 @@ public final class RocketMqSendState {
     } else {
       CURRENT.set(previous);
     }
-    if (recorded) {
+    if (batch != null) {
+      if (message.getBody() == batch.encoded) {
+        message.setBody(batch.original);
+      }
+    } else if (recorded) {
       restore();
     }
   }
@@ -123,53 +131,115 @@ public final class RocketMqSendState {
   }
 
   static DataStreamsContext checkpoint(Message message) {
-    if (!traceConfig().isDataStreamsEnabled() || message instanceof MessageBatch) {
+    if (!traceConfig().isDataStreamsEnabled()) {
       return null;
     }
     RocketMqSendState state = CURRENT.get();
+    if (message instanceof MessageBatch) {
+      if (state != null && state.message == message && state.batch != null) {
+        state.batch.apply(message);
+      }
+      return null;
+    }
     // Only the matching SDK send loop can restore the properties after the final attempt.
-    if (state == null || state.message != message || state.recorded) {
+    if (state == null || state.message != message || state.skipped) {
+      return null;
+    }
+    // Trace headers are written per attempt. A retry can carry more properties than the first.
+    int available = Short.MAX_VALUE - BROKER_PROPERTY_RESERVE;
+    if (state.recorded) {
+      if (!propertiesFit(message, available)) {
+        state.restore();
+        state.skipped = true;
+      }
+      return null;
+    }
+    if (!propertiesFit(message, available - PATHWAY_BYTES)) {
+      state.skipped = true;
       return null;
     }
     state.recorded = true;
     return outbound(message, state.size);
   }
 
-  public static Integer beginBatch(int limit) {
-    Integer previous = BATCH_LIMIT.get();
-    BATCH_LIMIT.set(limit);
-    return previous;
-  }
-
-  public static void endBatch(Integer previous) {
-    if (previous == null) {
-      BATCH_LIMIT.remove();
-    } else {
-      BATCH_LIMIT.set(previous);
+  public static RocketMqSendState enterBatch(MessageBatch message, PreparedBatch batch) {
+    if (batch == null) {
+      return null;
     }
+    RocketMqSendState state = new RocketMqSendState(CURRENT.get(), message);
+    state.batch = batch;
+    CURRENT.set(state);
+    return state;
   }
 
-  /** Check the entire batch before changing any properties or advancing the active pathway. */
-  private static boolean fitsBatch(MessageBatch messages, long remaining) {
-    for (Message message : messages) {
-      String properties = MessageDecoder.messageProperties2String(message.getProperties());
-      int bytes = properties.getBytes(StandardCharsets.UTF_8).length;
-      if (bytes > Short.MAX_VALUE - PATHWAY_BYTES) {
-        return false;
-      }
-      remaining -= (long) RECORD_HEADER_BYTES + bodySize(message) + bytes + PATHWAY_BYTES;
-      if (remaining < 0) {
-        return false;
+  private static boolean propertiesFit(Message message, int budget) {
+    // ASCII separators and at most three UTF-8 bytes per UTF-16 code unit. Only serialize
+    // near the limit, so normal sends don't need an additional copy of all properties.
+    long upperBound = 0;
+    if (message.getProperties() != null) {
+      for (Map.Entry<String, String> entry : message.getProperties().entrySet()) {
+        if (entry.getValue() != null) {
+          upperBound += 3L * (entry.getKey().length() + (long) entry.getValue().length()) + 2;
+          if (upperBound > budget) {
+            return propertyBytes(message) <= budget;
+          }
+        }
       }
     }
     return true;
   }
 
-  /** The individual properties are already serialized by the time the send hook sees a batch. */
-  public static RocketMqSendState injectBatch(MessageBatch messages) {
-    Integer limit = BATCH_LIMIT.get();
-    if (limit == null || !fitsBatch(messages, limit)) {
-      return null;
+  private static int propertyBytes(Message message) {
+    return MessageDecoder.messageProperties2String(message.getProperties())
+        .getBytes(StandardCharsets.UTF_8)
+        .length;
+  }
+
+  /** The broker merges the final envelope properties into each record before writing a short. */
+  public static final class PreparedBatch {
+    private final byte[] original;
+    private final List<StatsPoint> points = new ArrayList<>();
+    private int maxChildBytes;
+    private byte[] encoded;
+    private boolean skipped;
+
+    private PreparedBatch(byte[] original) {
+      this.original = original;
+    }
+
+    private void apply(Message envelope) {
+      if (skipped || envelope.getBody() != original) {
+        return;
+      }
+      if (!propertiesFit(envelope, Short.MAX_VALUE - BROKER_PROPERTY_RESERVE - maxChildBytes)) {
+        skipped = true;
+        return;
+      }
+      envelope.setBody(encoded);
+      if (!points.isEmpty()) {
+        AgentDataStreamsMonitoring monitoring = AgentTracer.get().getDataStreamsMonitoring();
+        for (StatsPoint point : points) {
+          monitoring.add(point);
+        }
+        points.clear();
+      }
+    }
+  }
+
+  /** Keep the SDK's validated bytes until trace injection reveals the actual envelope size. */
+  public static PreparedBatch prepareBatch(MessageBatch messages, int limit) {
+    PreparedBatch batch = new PreparedBatch(messages.getBody());
+    long remaining = limit;
+    for (Message message : messages) {
+      int bytes = propertyBytes(message);
+      if (bytes > Short.MAX_VALUE - BROKER_PROPERTY_RESERVE - PATHWAY_BYTES) {
+        return null;
+      }
+      batch.maxChildBytes = Math.max(batch.maxChildBytes, bytes + PATHWAY_BYTES);
+      remaining -= (long) RECORD_HEADER_BYTES + bodySize(message) + bytes + PATHWAY_BYTES;
+      if (remaining < 0) {
+        return null;
+      }
     }
     AgentDataStreamsMonitoring monitoring = AgentTracer.get().getDataStreamsMonitoring();
     AgentSpan span = activeSpan();
@@ -186,33 +256,25 @@ public final class RocketMqSendState {
         RocketMqSendState state = new RocketMqSendState(head, message);
         PathwayContext pathway = parent == null ? monitoring.newPathwayContext() : parent.fork();
         DataStreamsContext dsm = DataStreamsContext.create(tags, 0, state.size);
-        // Commit only after the SDK has encoded every sibling successfully.
-        pathway.setCheckpoint(dsm, point -> state.pending = point);
+        pathway.setCheckpoint(dsm, batch.points::add);
         String encoded = pathway.encode();
-        if (encoded != null) {
-          head = state;
-          state.putPathway(encoded);
+        if (encoded == null) {
+          return null;
         }
+        head = state;
+        state.putPathway(encoded);
       }
+      batch.encoded = messages.encode();
+      return batch.encoded.length <= limit ? batch : null;
     } catch (Throwable ignored) {
-      if (head != null) {
-        head.finishBatch(false);
-      }
       return null;
-    }
-    return head;
-  }
-
-  /** Restore in reverse order, including when a batch contains the same instance twice. */
-  public void finishBatch(boolean success) {
-    for (RocketMqSendState state = this; state != null; state = state.previous) {
-      try {
-        state.restore();
-        if (success && state.pending != null) {
-          AgentTracer.get().getDataStreamsMonitoring().add(state.pending);
+    } finally {
+      for (RocketMqSendState state = head; state != null; state = state.previous) {
+        try {
+          state.restore();
+        } catch (Throwable ignored) {
+          // A read-only properties map must not prevent restoration of other records.
         }
-      } catch (Throwable ignored) {
-        // One read-only properties map must not prevent restoration of the remaining messages.
       }
     }
   }

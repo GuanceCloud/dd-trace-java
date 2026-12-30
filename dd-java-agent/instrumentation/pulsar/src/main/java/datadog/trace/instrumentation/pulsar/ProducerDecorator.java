@@ -9,6 +9,7 @@ import datadog.context.ContextScope;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import datadog.trace.bootstrap.instrumentation.api.UTF8BytesString;
 import datadog.trace.bootstrap.instrumentation.decorator.BaseDecorator;
+import org.apache.pulsar.client.impl.ProducerImpl;
 
 public class ProducerDecorator extends BaseDecorator {
   public static final CharSequence PULSAR_NAME = UTF8BytesString.create("pulsar");
@@ -33,7 +34,11 @@ public class ProducerDecorator extends BaseDecorator {
     return null;
   }
 
-  public static ContextScope start(PulsarRequest request) {
+  static ContextScope start(PulsarRequest request) {
+    return start(request, null);
+  }
+
+  public static ContextScope start(PulsarRequest request, ProducerImpl<?> producer) {
     UTF8BytesString spanName = UTF8BytesString.create(request.getDestination() + " send");
     int size = request.getMessage().size();
     final AgentSpan span = startSpan("pulsar", spanName);
@@ -50,8 +55,8 @@ public class ProducerDecorator extends BaseDecorator {
       span.setTag("messaging.id", request.getMessage().getMessageId());
 
       span.setSpanType("queue");
-      PulsarDataStreams.produce(span, request, size);
       defaultPropagator().inject(span, request, SETTER);
+      PulsarDataStreams.produce(span, request, producer, size);
       return activateSpan(span);
     } catch (Throwable failure) {
       span.finish();
