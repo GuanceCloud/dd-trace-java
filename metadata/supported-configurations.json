@@ -9786,6 +9786,46 @@
         "aliases": ["DD_TRACE_INTEGRATION_PROTOBUF_ENABLED", "DD_INTEGRATION_PROTOBUF_ENABLED"]
       }
     ],
+    "DD_TRACE_PULSAR_ANALYTICS_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": ["DD_PULSAR_ANALYTICS_ENABLED"]
+      }
+    ],
+    "DD_TRACE_PULSAR_ANALYTICS_SAMPLE_RATE": [
+      {
+        "version": "A",
+        "type": "decimal",
+        "default": "1.0",
+        "aliases": ["DD_PULSAR_ANALYTICS_SAMPLE_RATE"]
+      }
+    ],
+    "DD_TRACE_PULSAR_CLIENT_ANALYTICS_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": ["DD_PULSAR_CLIENT_ANALYTICS_ENABLED"]
+      }
+    ],
+    "DD_TRACE_PULSAR_CLIENT_ANALYTICS_SAMPLE_RATE": [
+      {
+        "version": "A",
+        "type": "decimal",
+        "default": "1.0",
+        "aliases": ["DD_PULSAR_CLIENT_ANALYTICS_SAMPLE_RATE"]
+      }
+    ],
+    "DD_TRACE_PULSAR_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "true",
+        "aliases": ["DD_TRACE_INTEGRATION_PULSAR_ENABLED", "DD_INTEGRATION_PULSAR_ENABLED"]
+      }
+    ],
     "DD_TRACE_QUARTZ_ANALYTICS_ENABLED": [
       {
         "version": "A",

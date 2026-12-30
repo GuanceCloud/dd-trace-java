@@ -1,5 +1,7 @@
 package datadog.trace.instrumentation.pulsar;
 
+import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activateSpan;
+import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.startSpan;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -7,7 +9,10 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import datadog.context.Context;
+import datadog.context.ContextScope;
 import datadog.trace.agent.test.AbstractInstrumentationTest;
+import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import java.lang.reflect.Proxy;
 import java.util.Collections;
 import java.util.concurrent.CompletableFuture;
@@ -18,10 +23,35 @@ import org.apache.pulsar.client.api.Messages;
 import org.junit.jupiter.api.Test;
 
 class PulsarFutureTest extends AbstractInstrumentationTest {
+  private static final ConsumerData DATA = new ConsumerData("broker", "sub");
+
+  @Test
+  void pendingReceiveDoesNotKeepCallerOpenOrChangeCapture() throws Exception {
+    CompletableFuture<Message<?>> pending = new CompletableFuture<>();
+    AgentSpan parent = startSpan("test", "parent");
+    try (ContextScope ignored = activateSpan(parent)) {
+      boolean capture = Context.isCaptureEnabled();
+      DATA.observe(pending);
+      assertEquals(capture, Context.isCaptureEnabled());
+      try {
+        Context.setCaptureEnabled(false);
+        DATA.observe(new CompletableFuture<>());
+        assertFalse(Context.isCaptureEnabled());
+      } finally {
+        Context.setCaptureEnabled(capture);
+      }
+    } finally {
+      parent.finish();
+    }
+    writer.waitForTraces(1);
+    assertFalse(pending.isDone());
+    pending.cancel(false);
+  }
+
   @Test
   void singleFailurePreservesTheOriginalException() {
     CompletableFuture<Message<?>> source = new CompletableFuture<>();
-    CompletableFuture<Message<?>> result = ConsumerDecorator.wrap(source, "broker");
+    CompletableFuture<Message<?>> result = DATA.observe(source);
     RuntimeException failure = new IllegalStateException("receive failed");
     source.completeExceptionally(failure);
     assertTrue(result.isDone());
@@ -31,7 +61,7 @@ class PulsarFutureTest extends AbstractInstrumentationTest {
   @Test
   void batchFailurePreservesTheOriginalException() {
     CompletableFuture<Messages<?>> source = new CompletableFuture<>();
-    CompletableFuture<Messages<?>> result = ConsumerDecorator.wrapBatch(source, "broker");
+    CompletableFuture<Messages<?>> result = DATA.observe(source);
     RuntimeException failure = new IllegalStateException("batch failed");
     source.completeExceptionally(failure);
     assertTrue(result.isDone());
@@ -41,11 +71,11 @@ class PulsarFutureTest extends AbstractInstrumentationTest {
   @Test
   void singleCancellationIsPreservedInBothDirections() {
     CompletableFuture<Message<?>> source = new CompletableFuture<>();
-    CompletableFuture<Message<?>> result = ConsumerDecorator.wrap(source, "broker");
+    CompletableFuture<Message<?>> result = DATA.observe(source);
     source.cancel(false);
     assertTrue(result.isCancelled());
     source = new CompletableFuture<>();
-    result = ConsumerDecorator.wrap(source, "broker");
+    result = DATA.observe(source);
     result.cancel(false);
     assertTrue(source.isCancelled());
   }
@@ -53,23 +83,21 @@ class PulsarFutureTest extends AbstractInstrumentationTest {
   @Test
   void batchCancellationIsPreservedInBothDirections() {
     CompletableFuture<Messages<?>> source = new CompletableFuture<>();
-    CompletableFuture<Messages<?>> result = ConsumerDecorator.wrapBatch(source, "broker");
+    CompletableFuture<Messages<?>> result = DATA.observe(source);
     source.cancel(false);
     assertTrue(result.isCancelled());
     source = new CompletableFuture<>();
-    result = ConsumerDecorator.wrapBatch(source, "broker");
+    result = DATA.observe(source);
     result.cancel(false);
     assertTrue(source.isCancelled());
   }
 
   @Test
   void nullResultsCompleteNormally() {
-    CompletableFuture<Message<?>> result =
-        ConsumerDecorator.wrap(CompletableFuture.completedFuture(null), "broker");
+    CompletableFuture<Message<?>> result = DATA.observe(CompletableFuture.completedFuture(null));
     assertTrue(result.isDone());
     assertNull(result.join());
-    CompletableFuture<Messages<?>> batch =
-        ConsumerDecorator.wrapBatch(CompletableFuture.completedFuture(null), "broker");
+    CompletableFuture<Messages<?>> batch = DATA.observe(CompletableFuture.completedFuture(null));
     assertTrue(batch.isDone());
     assertNull(batch.join());
   }
@@ -78,7 +106,7 @@ class PulsarFutureTest extends AbstractInstrumentationTest {
   void tracingFailureCannotPreventMessageDelivery() {
     Message<?> message = message(true);
     CompletableFuture<Message<?>> source = new CompletableFuture<>();
-    CompletableFuture<Message<?>> result = ConsumerDecorator.wrap(source, "broker");
+    CompletableFuture<Message<?>> result = DATA.observe(source);
     source.complete(message);
     assertTrue(result.isDone());
     assertSame(message, result.join());
@@ -88,7 +116,7 @@ class PulsarFutureTest extends AbstractInstrumentationTest {
   void successfulReceiveKeepsTheOriginalMessage() {
     Message<?> message = message(false);
     CompletableFuture<Message<?>> source = new CompletableFuture<>();
-    CompletableFuture<Message<?>> result = ConsumerDecorator.wrap(source, "broker");
+    CompletableFuture<Message<?>> result = DATA.observe(source);
     assertFalse(result.isDone());
     source.complete(message);
     assertSame(message, result.join());
@@ -113,7 +141,7 @@ class PulsarFutureTest extends AbstractInstrumentationTest {
                   }
                 });
     CompletableFuture<Messages<?>> source = new CompletableFuture<>();
-    CompletableFuture<Messages<?>> result = ConsumerDecorator.wrapBatch(source, "broker");
+    CompletableFuture<Messages<?>> result = DATA.observe(source);
     source.complete(batch);
     assertSame(batch, result.join());
     writer.waitForTraces(2);
@@ -121,8 +149,7 @@ class PulsarFutureTest extends AbstractInstrumentationTest {
 
   @Test
   void absentFutureDoesNotMaskAnSdkException() {
-    assertNull(ConsumerDecorator.wrap(null, "broker"));
-    assertNull(ConsumerDecorator.wrapBatch(null, "broker"));
+    assertNull(DATA.observe(null));
   }
 
   @Test
@@ -144,8 +171,7 @@ class PulsarFutureTest extends AbstractInstrumentationTest {
                       return null;
                   }
                 });
-    CompletableFuture<Message<?>> result =
-        ConsumerDecorator.wrap(CompletableFuture.completedFuture(message), "broker");
+    CompletableFuture<Message<?>> result = DATA.observe(CompletableFuture.completedFuture(message));
     assertSame(message, result.join());
     assertEquals(1, writer.size());
   }
