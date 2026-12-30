@@ -105,6 +105,30 @@ class RocketMq5DataStreamsForkedTest extends AbstractInstrumentationTest {
     }
   }
 
+  @Test
+  void transactionReusesCheckpointOnlyWithinOneSend() throws Exception {
+    String topic = "transactions";
+    ProducerSettings settings =
+        new ProducerSettings(
+            "producer", new Endpoints(ENDPOINT), null, Duration.ofSeconds(1), singleton(topic));
+    Message original = new MessageBuilderImpl().setTopic(topic).setBody(new byte[8]).build();
+    for (int i = 0; i < 2; i++) {
+      PublishingMessageImpl recorded = new PublishingMessageImpl(original, settings, true);
+      PublishingMessageImpl publishing = new PublishingMessageImpl(recorded, settings, true);
+      String encoded = recorded.toProtobuf().getUserPropertiesMap().get(PROPAGATION_KEY_BASE64);
+      assertNotNull(encoded);
+      assertEquals(
+          encoded, publishing.toProtobuf().getUserPropertiesMap().get(PROPAGATION_KEY_BASE64));
+      assertEquals(
+          encoded, publishing.toProtobuf().getUserPropertiesMap().get(PROPAGATION_KEY_BASE64));
+    }
+    assertFalse(original.getProperties().containsKey(PROPAGATION_KEY_BASE64));
+    new PollingConditions(TIMEOUT_SECONDS)
+        .eventually(() ->
+            assertEquals(
+                2, groups(topic, "out").mapToDouble(g -> g.getEdgeLatency().getCount()).sum()));
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
   void checkpointAtPublishAndDelivery(boolean simple) throws Exception {

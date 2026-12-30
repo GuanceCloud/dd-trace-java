@@ -13,13 +13,21 @@ import datadog.trace.api.datastreams.PathwayContext;
 import datadog.trace.api.datastreams.StatsPoint;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import datadog.trace.bootstrap.instrumentation.api.AgentTracer;
+import java.nio.charset.StandardCharsets;
 import org.apache.rocketmq.common.message.Message;
 import org.apache.rocketmq.common.message.MessageAccessor;
 import org.apache.rocketmq.common.message.MessageBatch;
+import org.apache.rocketmq.common.message.MessageDecoder;
 
 /** The synchronous SDK send loop owns compression and retries, even for async sends. */
 public final class RocketMqSendState {
   private static final ThreadLocal<RocketMqSendState> CURRENT = new ThreadLocal<>();
+  private static final ThreadLocal<Integer> BATCH_LIMIT = new ThreadLocal<>();
+  // MessageDecoder.encodeMessage writes five ints and a signed short per record.
+  private static final int RECORD_HEADER_BYTES = 5 * Integer.BYTES + Short.BYTES;
+  // Reserve the maximum Base64 pathway length plus both SDK property separators.
+  private static final int PATHWAY_BYTES = PROPAGATION_KEY_BASE64.length() + 64 + 2;
+
   private final RocketMqSendState previous;
   private final Message message;
   private final int size;
@@ -94,8 +102,42 @@ public final class RocketMqSendState {
     return outbound(message, state.size);
   }
 
+  public static Integer beginBatch(int limit) {
+    Integer previous = BATCH_LIMIT.get();
+    BATCH_LIMIT.set(limit);
+    return previous;
+  }
+
+  public static void endBatch(Integer previous) {
+    if (previous == null) {
+      BATCH_LIMIT.remove();
+    } else {
+      BATCH_LIMIT.set(previous);
+    }
+  }
+
+  /** Check the entire batch before changing any properties or advancing the active pathway. */
+  private static boolean fitsBatch(MessageBatch messages, long remaining) {
+    for (Message message : messages) {
+      String properties = MessageDecoder.messageProperties2String(message.getProperties());
+      int bytes = properties.getBytes(StandardCharsets.UTF_8).length;
+      if (bytes > Short.MAX_VALUE - PATHWAY_BYTES) {
+        return false;
+      }
+      remaining -= (long) RECORD_HEADER_BYTES + bodySize(message) + bytes + PATHWAY_BYTES;
+      if (remaining < 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /** The individual properties are already serialized by the time the send hook sees a batch. */
   public static RocketMqSendState injectBatch(MessageBatch messages) {
+    Integer limit = BATCH_LIMIT.get();
+    if (limit == null || !fitsBatch(messages, limit)) {
+      return null;
+    }
     AgentDataStreamsMonitoring monitoring = AgentTracer.get().getDataStreamsMonitoring();
     AgentSpan span = activeSpan();
     RocketMqSendState head = null;

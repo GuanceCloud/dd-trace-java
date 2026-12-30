@@ -13,6 +13,7 @@ import datadog.trace.bootstrap.ContextStore;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import datadog.trace.bootstrap.instrumentation.api.AgentTracer;
 import java.io.IOException;
+import org.apache.rocketmq.client.apis.message.Message;
 import org.apache.rocketmq.client.apis.message.MessageView;
 import org.apache.rocketmq.client.java.message.PublishingMessageImpl;
 import org.slf4j.Logger;
@@ -23,10 +24,20 @@ public final class RocketMqDataStreams {
   private static final Logger LOG = LoggerFactory.getLogger(RocketMqDataStreams.class);
 
   public static void publish(
-      PublishingMessageImpl message, ContextStore<PublishingMessageImpl, String> store)
+      PublishingMessageImpl message,
+      Message transactionSource,
+      ContextStore<PublishingMessageImpl, String> store)
       throws IOException {
     if (store.get(message) != null) {
       return;
+    }
+    // TransactionImpl and ProducerImpl wrap the same logical send in two publishing messages.
+    if (transactionSource instanceof PublishingMessageImpl) {
+      String existing = store.get((PublishingMessageImpl) transactionSource);
+      if (existing != null) {
+        store.put(message, existing);
+        return;
+      }
     }
     AgentDataStreamsMonitoring monitoring = AgentTracer.get().getDataStreamsMonitoring();
     AgentSpan span = activeSpan();

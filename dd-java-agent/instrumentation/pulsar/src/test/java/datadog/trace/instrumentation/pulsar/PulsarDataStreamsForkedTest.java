@@ -25,14 +25,17 @@ import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import org.apache.pulsar.client.api.Consumer;
 import org.apache.pulsar.client.api.Message;
 import org.apache.pulsar.client.api.Messages;
 import org.apache.pulsar.client.api.Schema;
+import org.apache.pulsar.client.impl.MessageIdImpl;
 import org.apache.pulsar.client.impl.MessageImpl;
 import org.apache.pulsar.client.impl.conf.ConsumerConfigurationData;
 import org.apache.pulsar.common.api.proto.MessageMetadata;
+import org.apache.pulsar.shade.io.netty.buffer.Unpooled;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -75,6 +78,58 @@ class PulsarDataStreamsForkedTest extends AbstractInstrumentationTest {
           assertLinked(first, 128);
           assertLinked(second, 1024);
         });
+  }
+
+  @Test
+  void pooledReceivesAreObservedBeforeImmediateRelease() {
+    ConsumerData consumer = new ConsumerData(BROKER, SUBSCRIPTION);
+    CompletableFuture<Message<byte[]>> single = new CompletableFuture<>();
+    CompletableFuture<Void> released =
+        consumer.observeAsync(single, true).thenAccept(Message::release);
+    single.complete(pooledMessage("pooled-single"));
+    released.join();
+
+    List<Message<byte[]>> records =
+        asList(pooledMessage("pooled-first"), pooledMessage("pooled-second"));
+    Messages<byte[]> batch =
+        new Messages<byte[]>() {
+          @Override
+          public int size() {
+            return records.size();
+          }
+
+          @Override
+          public Iterator<Message<byte[]>> iterator() {
+            return records.iterator();
+          }
+        };
+    CompletableFuture<Messages<byte[]>> source = new CompletableFuture<>();
+    CompletableFuture<Void> allReleased =
+        consumer
+            .observeAsync(source, true)
+            .thenAccept(messages -> messages.forEach(Message::release));
+    source.complete(batch);
+    allReleased.join();
+    new PollingConditions(TIMEOUT_SECONDS)
+        .eventually(() -> {
+          group("pooled-single", "in");
+          group("pooled-first", "in");
+          group("pooled-second", "in");
+        });
+  }
+
+  private static Message<byte[]> pooledMessage(String topic) {
+    return MessageImpl.create(
+        topic,
+        new MessageIdImpl(1, 1, 0),
+        new MessageMetadata().setPublishTime(System.currentTimeMillis()),
+        Unpooled.wrappedBuffer(new byte[100]),
+        Optional.empty(),
+        null,
+        Schema.BYTES,
+        0,
+        true,
+        0L);
   }
 
   @Test

@@ -9,9 +9,11 @@ import static net.bytebuddy.matcher.ElementMatchers.takesArgument;
 
 import datadog.trace.agent.tooling.Instrumenter;
 import datadog.trace.bootstrap.InstrumentationContext;
+import java.util.concurrent.CompletableFuture;
 import net.bytebuddy.asm.Advice;
 import org.apache.pulsar.client.api.Consumer;
 import org.apache.pulsar.client.impl.PulsarClientImpl;
+import org.apache.pulsar.client.impl.conf.ConsumerConfigurationData;
 
 public final class ConsumerImplInstrumentation
     implements Instrumenter.ForKnownTypes, Instrumenter.HasMethodAdvice {
@@ -45,8 +47,13 @@ public final class ConsumerImplInstrumentation
     transformer.applyAdvice(
         isPublic()
             .and(isDeclaredBy(named(impl + "ConsumerBase")))
-            .and(namedOneOf("receive", "receiveAsync", "batchReceive", "batchReceiveAsync")),
+            .and(namedOneOf("receive", "batchReceive")),
         name + "$ReceiveAdvice");
+    transformer.applyAdvice(
+        isPublic()
+            .and(isDeclaredBy(named(impl + "ConsumerBase")))
+            .and(namedOneOf("receiveAsync", "batchReceiveAsync")),
+        name + "$AsyncReceiveAdvice");
   }
 
   public static final class SingleConsumerAdvice {
@@ -73,6 +80,22 @@ public final class ConsumerImplInstrumentation
           .put(
               consumer,
               new ConsumerData(client.getLookup().getServiceUrl(), consumer.getSubscription()));
+    }
+  }
+
+  public static final class AsyncReceiveAdvice {
+    @Advice.OnMethodExit(suppress = Throwable.class)
+    public static void exit(
+        @Advice.This Consumer<?> consumer,
+        @Advice.FieldValue("conf") ConsumerConfigurationData<?> conf,
+        @Advice.Return(readOnly = false) CompletableFuture<?> result) {
+      if (result != null) {
+        ConsumerData data =
+            InstrumentationContext.get(Consumer.class, ConsumerData.class).get(consumer);
+        if (data != null) {
+          result = data.observeAsync(result, conf.isPoolMessages());
+        }
+      }
     }
   }
 

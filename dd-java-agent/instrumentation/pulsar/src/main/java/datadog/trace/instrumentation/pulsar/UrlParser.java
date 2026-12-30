@@ -1,40 +1,26 @@
 package datadog.trace.instrumentation.pulsar;
 
-public class UrlParser {
+import java.net.URI;
+import java.net.URISyntaxException;
+
+public final class UrlParser {
   private UrlParser() {}
 
+  /** Only retain a single broker's host and port. Never emit the original service URL. */
   public static UrlData parseUrl(String url) {
-    // if there are multiple addresses then they are separated with , or ;
-    if (url == null || url.indexOf(',') != -1 || url.indexOf(';') != -1) {
+    if (url == null || url.indexOf(',') >= 0 || url.indexOf(';') >= 0) {
       return null;
     }
-
-    int protocolEnd = url.indexOf("://");
-    if (protocolEnd == -1) {
-      return null;
-    }
-    int authorityStart = protocolEnd + 3;
-    int authorityEnd = url.indexOf('/', authorityStart);
-    if (authorityEnd == -1) {
-      authorityEnd = url.length();
-    }
-    String authority = url.substring(authorityStart, authorityEnd);
-    int portStart = authority.indexOf(':');
-
-    String host;
-    Integer port;
-    if (portStart == -1) {
-      host = authority;
-      port = null;
-    } else {
-      host = authority.substring(0, portStart);
-      try {
-        port = Integer.parseInt(authority.substring(portStart + 1));
-      } catch (NumberFormatException exception) {
-        port = null;
+    try {
+      URI uri = new URI(url);
+      String host = uri.getHost();
+      int port = uri.getPort();
+      if (!uri.isAbsolute() || host == null || port > 65535) {
+        return null;
       }
+      return new UrlData(host, port < 0 ? null : port);
+    } catch (URISyntaxException ignored) {
+      return null;
     }
-
-    return new UrlData(host, port);
   }
 }

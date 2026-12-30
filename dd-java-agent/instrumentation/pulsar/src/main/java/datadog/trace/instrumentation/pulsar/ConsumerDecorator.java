@@ -34,7 +34,7 @@ public class ConsumerDecorator extends BaseDecorator {
     return null;
   }
 
-  public static void startAndEnd(PulsarRequest pr, String brokerUrl, String subscription) {
+  public static void startAndEnd(PulsarRequest pr, String subscription) {
     AgentSpanContext parentContext = extractContextAndGetSpanContext(pr, GETTER);
     String topic = pr.getMessage().getTopicName();
     UTF8BytesString spanName = UTF8BytesString.create(topic + " receive");
@@ -43,7 +43,10 @@ public class ConsumerDecorator extends BaseDecorator {
       span.setResourceName(spanName);
       span.setTag(TOPIC, topic);
       span.setTag("destination", pr.getDestination());
-      span.setTag("broker_url", brokerUrl);
+      if (pr.getUrlData() != null) {
+        span.setTag("broker_url", pr.getUrlData().getHost());
+        span.setTag("broker_port", pr.getUrlData().getPort());
+      }
       span.setTag(MESSAGING_SYSTEM, LOCAL_SERVICE_NAME);
       span.setSpanType(PULSAR_NAME);
       span.setTag(MESSAGING_ID, pr.getMessage().getMessageId());

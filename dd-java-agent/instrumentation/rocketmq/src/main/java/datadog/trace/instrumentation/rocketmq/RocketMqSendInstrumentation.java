@@ -9,7 +9,6 @@ import static net.bytebuddy.matcher.ElementMatchers.takesArguments;
 import com.google.auto.service.AutoService;
 import datadog.trace.agent.tooling.Instrumenter;
 import datadog.trace.agent.tooling.InstrumenterModule;
-import datadog.trace.bootstrap.CallDepthThreadLocalMap;
 import datadog.trace.bootstrap.InstrumentationContext;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import java.util.Collection;
@@ -57,18 +56,20 @@ public class RocketMqSendInstrumentation extends InstrumenterModule.Tracing
   /** Only track encoding inside a producer send, after the SDK has validated all records. */
   public static class BatchAdvice {
     @Advice.OnMethodEnter(suppress = Throwable.class)
-    public static boolean enter() {
+    public static boolean enter(
+        @Advice.This DefaultMQProducer producer, @Advice.Local("previous") Integer previous) {
       if (!traceConfig().isDataStreamsEnabled()) {
         return false;
       }
-      CallDepthThreadLocalMap.incrementCallDepth(MessageBatch.class);
+      previous = RocketMqSendState.beginBatch(producer.getMaxMessageSize());
       return true;
     }
 
     @Advice.OnMethodExit(onThrowable = Throwable.class, suppress = Throwable.class)
-    public static void exit(@Advice.Enter boolean entered) {
+    public static void exit(
+        @Advice.Enter boolean entered, @Advice.Local("previous") Integer previous) {
       if (entered) {
-        CallDepthThreadLocalMap.decrementCallDepth(MessageBatch.class);
+        RocketMqSendState.endBatch(previous);
       }
     }
   }
@@ -76,8 +77,7 @@ public class RocketMqSendInstrumentation extends InstrumenterModule.Tracing
   public static class EncodeAdvice {
     @Advice.OnMethodEnter(suppress = Throwable.class)
     public static RocketMqSendState enter(@Advice.This MessageBatch messages) {
-      if (traceConfig().isDataStreamsEnabled()
-          && CallDepthThreadLocalMap.getCallDepth(MessageBatch.class) > 0) {
+      if (traceConfig().isDataStreamsEnabled()) {
         return RocketMqSendState.injectBatch(messages);
       }
       return null;

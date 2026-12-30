@@ -12,7 +12,6 @@ public final class PulsarRequest extends BasePulsarRequest {
     this.message = message;
   }
 
-
   public static PulsarRequest create(Message<?> message) {
     return new PulsarRequest(message, message.getTopicName(), null);
   }
@@ -26,7 +25,7 @@ public final class PulsarRequest extends BasePulsarRequest {
   }
 
   public static PulsarRequest create(Message<?> message, ProducerData producerData) {
-    return new PulsarRequest(message, producerData.topic, parseUrl(producerData.url));
+    return new PulsarRequest(message, producerData.topic, producerData.url);
   }
 
   public Message<?> getMessage() {

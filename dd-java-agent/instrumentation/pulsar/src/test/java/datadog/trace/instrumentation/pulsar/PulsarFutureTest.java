@@ -17,6 +17,7 @@ import java.lang.reflect.Proxy;
 import java.util.Collections;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeoutException;
 import org.apache.pulsar.client.api.Message;
 import org.apache.pulsar.client.api.MessageId;
 import org.apache.pulsar.client.api.Messages;
@@ -24,6 +25,29 @@ import org.junit.jupiter.api.Test;
 
 class PulsarFutureTest extends AbstractInstrumentationTest {
   private static final ConsumerData DATA = new ConsumerData("broker", "sub");
+
+  @Test
+  void brokerTagsOnlyContainHostAndPort() {
+    String url = "pulsar+ssl://user:secret@localhost:6651/path?token=private#fragment";
+    new ConsumerData(url, "sub").observe(message(false));
+    assertEquals("localhost", writer.get(0).get(0).getTag("broker_url"));
+    assertEquals(6651, writer.get(0).get(0).getTag("broker_port"));
+    UrlData broker = ProducerData.create(url, "topic").url;
+    assertEquals("localhost", broker.getHost());
+    assertEquals(6651, broker.getPort());
+  }
+
+  @Test
+  void omitsAmbiguousAddressesAndSupportsIpv6() {
+    assertNull(UrlParser.parseUrl("pulsar://first:6650,user:secret@second:6650"));
+    assertNull(UrlParser.parseUrl("pulsar://first;second"));
+    assertNull(UrlParser.parseUrl("pulsar://user:secret@bad host"));
+    assertNull(UrlParser.parseUrl("pulsar://host:99999"));
+    assertNull(UrlParser.parseUrl(null));
+    UrlData broker = UrlParser.parseUrl("pulsar://user@[::1]?token=private");
+    assertEquals("[::1]", broker.getHost());
+    assertNull(broker.getPort());
+  }
 
   @Test
   void pendingReceiveDoesNotKeepCallerOpenOrChangeCapture() throws Exception {
@@ -46,6 +70,31 @@ class PulsarFutureTest extends AbstractInstrumentationTest {
     writer.waitForTraces(1);
     assertFalse(pending.isDone());
     pending.cancel(false);
+  }
+
+  @Test
+  void pooledReceivePreservesCancellationFailureAndTimeout() {
+    CompletableFuture<Message<?>> single = new CompletableFuture<>();
+    assertTrue(DATA.observeAsync(single, true).cancel(false));
+    assertTrue(single.isCancelled());
+
+    CompletableFuture<Messages<?>> batch = new CompletableFuture<>();
+    CompletableFuture<Messages<?>> delivery = DATA.observeAsync(batch, true);
+    batch.cancel(false);
+    assertTrue(delivery.isCancelled());
+
+    CompletableFuture<Message<?>> failed = new CompletableFuture<>();
+    CompletableFuture<Message<?>> result = DATA.observeAsync(failed, true);
+    RuntimeException failure = new IllegalStateException("receive failed");
+    failed.completeExceptionally(failure);
+    assertSame(failure, assertThrows(CompletionException.class, result::join).getCause());
+
+    CompletableFuture<Message<?>> pending = new CompletableFuture<>();
+    TimeoutException timeout = new TimeoutException();
+    assertTrue(DATA.observeAsync(pending, true).completeExceptionally(timeout));
+    assertSame(timeout, assertThrows(CompletionException.class, pending::join).getCause());
+    assertFalse(pending.complete(message(false)));
+    assertTrue(writer.isEmpty());
   }
 
   @Test

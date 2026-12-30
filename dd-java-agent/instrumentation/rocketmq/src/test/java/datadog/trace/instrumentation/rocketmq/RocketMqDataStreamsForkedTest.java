@@ -8,7 +8,10 @@ import static datadog.trace.instrumentation.rocketmq.RocketMqDecorator.CONSUMER_
 import static datadog.trace.instrumentation.rocketmq.RocketMqDecorator.PRODUCER_DECORATE;
 import static java.util.Arrays.asList;
 import static java.util.Collections.singletonMap;
+import static org.apache.rocketmq.client.Validators.checkMessage;
 import static org.apache.rocketmq.common.message.MessageAccessor.setProperties;
+import static org.apache.rocketmq.common.message.MessageClientIDSetter.setUniqID;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -139,6 +142,47 @@ class RocketMqDataStreamsForkedTest extends AbstractInstrumentationTest {
     send(envelope);
     new PollingConditions(TIMEOUT_SECONDS)
         .eventually(() -> assertEquals(2, count("orders", "out")));
+  }
+
+  @Test
+  void batchSkipsPropagationWhenProducerLimitWouldBeExceeded() throws Exception {
+    DefaultMQProducer producer = new DefaultMQProducer("producer");
+    int size = (producer.getMaxMessageSize() - 180) / 2;
+    assertUnmodified(
+        producer, new Message("large", new byte[size]), new Message("large", new byte[size]));
+    producer.setMaxMessageSize(2228);
+    assertUnmodified(
+        producer, new Message("custom", new byte[1024]), new Message("custom", new byte[1024]));
+  }
+
+  @Test
+  void batchSkipsPropagationWhenUtf8PropertiesWouldOverflowShort() throws Exception {
+    Message second = new Message("properties", new byte[32]);
+    second.putUserProperty("key", new String(new char[10900]).replace('\0', '界'));
+    assertUnmodified(
+        new DefaultMQProducer("producer"), new Message("properties", new byte[32]), second);
+  }
+
+  private static void assertUnmodified(DefaultMQProducer producer, Message first, Message second)
+      throws Exception {
+    setUniqID(first);
+    setUniqID(second);
+    List<Message> messages = asList(first, second);
+    byte[] original = MessageBatch.generateFromList(messages).encode();
+    Method batch = DefaultMQProducer.class.getDeclaredMethod("batch", Collection.class);
+    batch.setAccessible(true);
+    AgentSpan parent = startSpan("test", "parent");
+    try (ContextScope ignored = activateSpan(parent)) {
+      long before = parent.spanContext().getPathwayContext().getHash();
+      MessageBatch envelope = (MessageBatch) batch.invoke(producer, messages);
+      checkMessage(envelope, producer);
+      assertArrayEquals(original, envelope.getBody());
+      assertEquals(before, parent.spanContext().getPathwayContext().getHash());
+      assertNull(first.getProperty(PROPAGATION_KEY_BASE64));
+      assertNull(second.getProperty(PROPAGATION_KEY_BASE64));
+    } finally {
+      parent.finish();
+    }
   }
 
   private static void send(Message message) {
