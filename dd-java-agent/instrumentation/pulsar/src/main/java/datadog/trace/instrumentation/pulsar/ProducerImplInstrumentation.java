@@ -8,64 +8,28 @@ import static net.bytebuddy.matcher.ElementMatchers.isMethod;
 import static net.bytebuddy.matcher.ElementMatchers.isPublic;
 import static net.bytebuddy.matcher.ElementMatchers.takesArgument;
 
-import com.google.auto.service.AutoService;
 import datadog.context.ContextScope;
 import datadog.trace.agent.tooling.Instrumenter;
-import datadog.trace.agent.tooling.InstrumenterModule;
 import datadog.trace.bootstrap.ContextStore;
 import datadog.trace.bootstrap.InstrumentationContext;
-import java.util.HashMap;
-import java.util.Map;
 import net.bytebuddy.asm.Advice;
-import net.bytebuddy.description.type.TypeDescription;
-import net.bytebuddy.matcher.ElementMatcher;
 import org.apache.pulsar.client.api.Message;
 import org.apache.pulsar.client.api.PulsarClient;
 import org.apache.pulsar.client.impl.ProducerImpl;
 import org.apache.pulsar.client.impl.PulsarClientImpl;
 import org.apache.pulsar.client.impl.SendCallback;
 
-@AutoService(InstrumenterModule.class)
-public final class ProducerImplInstrumentation extends InstrumenterModule.Tracing
-    implements Instrumenter.ForTypeHierarchy, Instrumenter.HasMethodAdvice {
+public final class ProducerImplInstrumentation
+    implements Instrumenter.ForSingleType, Instrumenter.HasMethodAdvice {
+  private final String impl;
 
-  public static final String CLASS_NAME = "org.apache.pulsar.client.impl.ProducerImpl";
-
-  public ProducerImplInstrumentation() {
-    super("pulsar");
+  ProducerImplInstrumentation(String impl) {
+    this.impl = impl;
   }
 
   @Override
-  public String hierarchyMarkerType() {
-    return CLASS_NAME;
-  }
-
-  @Override
-  public ElementMatcher<TypeDescription> hierarchyMatcher() {
-    return named(hierarchyMarkerType());
-  }
-
-  @Override
-  public Map<String, String> contextStore() {
-    Map<String, String> store = new HashMap<>(1);
-    store.put("org.apache.pulsar.client.impl.ProducerImpl", packageName + ".ProducerData");
-    return store;
-  }
-
-  @Override
-  public String[] helperClassNames() {
-    return new String[] {
-      packageName + ".ProducerDecorator",
-      packageName + ".ProducerData",
-      packageName + ".UrlParser",
-      packageName + ".SendCallbackWrapper",
-      packageName + ".UrlData",
-      packageName + ".BasePulsarRequest",
-      packageName + ".MessageTextMapGetter",
-      packageName + ".MessageTextMapSetter",
-      packageName + ".PulsarBatchRequest",
-      packageName + ".PulsarRequest",
-    };
+  public String instrumentedType() {
+    return impl + "ProducerImpl";
   }
 
   @Override
@@ -78,9 +42,7 @@ public final class ProducerImplInstrumentation extends InstrumenterModule.Tracin
         ProducerImplInstrumentation.class.getName() + "$ProducerImplConstructorAdvice");
 
     transformation.applyAdvice(
-        isMethod()
-            .and(named("sendAsync"))
-            .and(takesArgument(1, named("org.apache.pulsar.client.impl.SendCallback"))),
+        isMethod().and(named("sendAsync")).and(takesArgument(1, named(impl + "SendCallback"))),
         ProducerImplInstrumentation.class.getName() + "$ProducerSendAsyncMethodAdvice");
   }
 
@@ -91,53 +53,46 @@ public final class ProducerImplInstrumentation extends InstrumenterModule.Tracin
       PulsarClientImpl pulsarClient = (PulsarClientImpl) client;
       String brokerUrl = pulsarClient.getLookup().getServiceUrl();
       String topic = producer.getTopic();
-      //  VirtualFieldStore.inject(producer, brokerUrl, topic); todo 存储
       ContextStore<ProducerImpl, ProducerData> contextStore =
           InstrumentationContext.get(ProducerImpl.class, ProducerData.class);
       contextStore.put(producer, ProducerData.create(brokerUrl, topic));
     }
   }
 
-  //  ------------------------------------- 发送消息 --------------------------
   public static class ProducerSendAsyncMethodAdvice {
     @Advice.OnMethodEnter(suppress = Throwable.class)
     public static ContextScope onEnter(
         @Advice.This ProducerImpl<?> producer,
         @Advice.Argument(0) Message<?> message,
-        @Advice.Argument(value = 1, readOnly = false) SendCallback callback) {
+        @Advice.Argument(1) SendCallback callback,
+        @Advice.Local("completion") SendCompletion completion) {
 
       ContextStore<ProducerImpl, ProducerData> contextStore =
           InstrumentationContext.get(ProducerImpl.class, ProducerData.class);
       ProducerData producerData = contextStore.get(producer);
 
-      if (producerData == null || callback == null) {
+      if (producerData == null || !SendCompletion.isSdkCallback(callback)) {
         return null;
       }
 
-      PulsarRequest request =
-          PulsarRequest.create(message, ProducerData.create(producerData.url, producerData.topic));
+      PulsarRequest request = PulsarRequest.create(message, producerData);
 
-      ContextScope scope = ProducerDecorator.start(request);
+      ContextScope scope = ProducerDecorator.start(request, producer);
 
-      callback = new SendCallbackWrapper(spanFromScope(scope), callback);
+      completion = new SendCompletion(spanFromScope(scope));
+      InstrumentationContext.get(SendCallback.class, SendCompletion.class)
+          .put(callback, completion);
       return scope;
     }
 
     @Advice.OnMethodExit(onThrowable = Throwable.class, suppress = Throwable.class)
     public static void onExit(
         @Advice.Enter ContextScope scope,
+        @Advice.Local("completion") SendCompletion completion,
         @Advice.Argument(1) SendCallback callback,
         @Advice.Thrown Throwable throwable) {
-      if (scope == null) {
-        return;
-      }
-      try {
-        if (throwable != null) {
-          ((SendCallbackWrapper) callback).onSendError(throwable);
-        }
-      } finally {
-        scope.close();
-        ((SendCallbackWrapper) callback).onSendExit();
+      if (completion != null) {
+        completion.onSendExit(callback, throwable, scope);
       }
     }
   }

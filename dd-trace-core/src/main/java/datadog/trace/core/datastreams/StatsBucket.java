@@ -13,6 +13,10 @@ import java.util.List;
 import java.util.Map;
 
 public class StatsBucket {
+  // Each distinct upstream path keeps three histograms until the reporting interval ends.
+  private Map<String, Integer> groupsPerType;
+  private long droppedPoints;
+
   private final long startTimeNanos;
   private final long bucketDurationNanos;
   private final Map<Long, StatsGroup> hashToGroup = new HashMap<>();
@@ -30,16 +34,43 @@ public class StatsBucket {
     // we want to perform aggregation per dataset, to allow
     // lower-level granularity and unblock dataset name manipulations on the backend
     // without affecting the precision.
-    hashToGroup
-        .computeIfAbsent(
-            statsPoint.getAggregationHash(),
-            hash ->
-                new StatsGroup(
-                    statsPoint.getTags(), statsPoint.getHash(), statsPoint.getParentHash()))
-        .add(
-            statsPoint.getPathwayLatencyNano(),
-            statsPoint.getEdgeLatencyNano(),
-            statsPoint.getPayloadSizeBytes());
+    Long key = statsPoint.getAggregationHash();
+    StatsGroup group = hashToGroup.get(key);
+    if (group == null) {
+      DataStreamsTags tags = statsPoint.getTags();
+      if (!admitGroup(tags)) {
+        droppedPoints++;
+        return;
+      }
+      group = new StatsGroup(tags, statsPoint.getHash(), statsPoint.getParentHash());
+      hashToGroup.put(key, group);
+    }
+    group.add(
+        statsPoint.getPathwayLatencyNano(),
+        statsPoint.getEdgeLatencyNano(),
+        statsPoint.getPayloadSizeBytes());
+  }
+
+  /** Keep existing paths stable without forcing a synchronous write on the DSM inbox thread. */
+  private boolean admitGroup(DataStreamsTags tags) {
+    int limit = tags.getGroupLimit();
+    if (limit == 0) {
+      return true;
+    }
+    if (groupsPerType == null) {
+      groupsPerType = new HashMap<>();
+    }
+    String type = tags.getType();
+    int count = groupsPerType.getOrDefault(type, 0);
+    if (count >= limit) {
+      return false;
+    }
+    groupsPerType.put(type, count + 1);
+    return true;
+  }
+
+  long getDroppedPoints() {
+    return droppedPoints;
   }
 
   public void addBacklog(Backlog backlog) {

@@ -1,7 +1,9 @@
 package datadog.trace.instrumentation.rocketmq5;
 
 import static datadog.trace.agent.tooling.bytebuddy.matcher.NameMatchers.named;
-import static net.bytebuddy.matcher.ElementMatchers.*;
+import static net.bytebuddy.matcher.ElementMatchers.isMethod;
+import static net.bytebuddy.matcher.ElementMatchers.takesArgument;
+import static net.bytebuddy.matcher.ElementMatchers.takesArguments;
 
 import apache.rocketmq.v2.ReceiveMessageRequest;
 import com.google.auto.service.AutoService;
@@ -10,19 +12,21 @@ import datadog.trace.agent.tooling.InstrumenterModule;
 import net.bytebuddy.asm.Advice;
 import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.matcher.ElementMatcher;
+import org.apache.rocketmq.client.apis.consumer.SimpleConsumer;
 import org.apache.rocketmq.client.java.impl.consumer.ReceiveMessageResult;
 import org.apache.rocketmq.shaded.com.google.common.util.concurrent.Futures;
 import org.apache.rocketmq.shaded.com.google.common.util.concurrent.ListenableFuture;
 import org.apache.rocketmq.shaded.com.google.common.util.concurrent.MoreExecutors;
 
 @AutoService(InstrumenterModule.class)
-public  class ConsumerImplInstrumentation extends InstrumenterModule.Tracing
-    implements Instrumenter.ForTypeHierarchy, Instrumenter.HasMethodAdvice{
+public class ConsumerImplInstrumentation extends InstrumenterModule.Tracing
+    implements Instrumenter.ForTypeHierarchy, Instrumenter.HasMethodAdvice {
 
-  public static final String CLASS_NAME = "org.apache.rocketmq.client.java.impl.consumer.ConsumerImpl";
+  public static final String CLASS_NAME =
+      "org.apache.rocketmq.client.java.impl.consumer.ConsumerImpl";
 
   public ConsumerImplInstrumentation() {
-    super("rocketmq5", "rocketmq-client-java");
+    super("rocketmq-5.0", "rocketmq5", "rocketmq-client-java");
   }
 
   @Override
@@ -36,29 +40,16 @@ public  class ConsumerImplInstrumentation extends InstrumenterModule.Tracing
   }
 
   @Override
-  public String[] helperClassNames() {
-    return new String[]{
-        packageName + ".ReceiveSpanFinishingCallback",
-        packageName + ".MessageListenerWrapper",
-        packageName + ".MessageMapSetter",
-        packageName + ".MessageViewGetter",
-        packageName + ".SendSpanFinishingCallback",
-        packageName + ".Timer",
-    };
-  }
-
-  @Override
   public void methodAdvice(MethodTransformer transformation) {
     transformation.applyAdvice(
         isMethod()
-        .and(named("receiveMessage"))
-        .and(takesArguments(3))
-        .and(takesArgument(0, named("apache.rocketmq.v2.ReceiveMessageRequest")))
-        .and(takesArgument(1, named("org.apache.rocketmq.client.java.route.MessageQueueImpl")))
-        .and(takesArgument(2, named("java.time.Duration"))),
+            .and(named("receiveMessage"))
+            .and(takesArguments(3))
+            .and(takesArgument(0, named("apache.rocketmq.v2.ReceiveMessageRequest")))
+            .and(takesArgument(1, named("org.apache.rocketmq.client.java.route.MessageQueueImpl")))
+            .and(takesArgument(2, named("java.time.Duration"))),
         ConsumerImplInstrumentation.class.getName() + "$ReceiveMessageAdvice");
   }
-
 
   public static class ReceiveMessageAdvice {
 
@@ -70,11 +61,12 @@ public  class ConsumerImplInstrumentation extends InstrumenterModule.Tracing
 
     @Advice.OnMethodExit(suppress = Throwable.class)
     public static void onExit(
+        @Advice.This Object consumer,
         @Advice.Argument(0) ReceiveMessageRequest request,
         @Advice.Enter Timer timer,
         @Advice.Return ListenableFuture<ReceiveMessageResult> future) {
       ReceiveSpanFinishingCallback spanFinishingCallback =
-          new ReceiveSpanFinishingCallback(request, timer);
+          new ReceiveSpanFinishingCallback(request, timer, consumer instanceof SimpleConsumer);
       Futures.addCallback(future, spanFinishingCallback, MoreExecutors.directExecutor());
     }
   }

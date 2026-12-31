@@ -9786,6 +9786,46 @@
         "aliases": ["DD_TRACE_INTEGRATION_PROTOBUF_ENABLED", "DD_INTEGRATION_PROTOBUF_ENABLED"]
       }
     ],
+    "DD_TRACE_PULSAR_ANALYTICS_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": ["DD_PULSAR_ANALYTICS_ENABLED"]
+      }
+    ],
+    "DD_TRACE_PULSAR_ANALYTICS_SAMPLE_RATE": [
+      {
+        "version": "A",
+        "type": "decimal",
+        "default": "1.0",
+        "aliases": ["DD_PULSAR_ANALYTICS_SAMPLE_RATE"]
+      }
+    ],
+    "DD_TRACE_PULSAR_CLIENT_ANALYTICS_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": ["DD_PULSAR_CLIENT_ANALYTICS_ENABLED"]
+      }
+    ],
+    "DD_TRACE_PULSAR_CLIENT_ANALYTICS_SAMPLE_RATE": [
+      {
+        "version": "A",
+        "type": "decimal",
+        "default": "1.0",
+        "aliases": ["DD_PULSAR_CLIENT_ANALYTICS_SAMPLE_RATE"]
+      }
+    ],
+    "DD_TRACE_PULSAR_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "true",
+        "aliases": ["DD_TRACE_INTEGRATION_PULSAR_ENABLED", "DD_INTEGRATION_PULSAR_ENABLED"]
+      }
+    ],
     "DD_TRACE_QUARTZ_ANALYTICS_ENABLED": [
       {
         "version": "A",
@@ -10400,6 +10440,78 @@
         "type": "boolean",
         "default": "true",
         "aliases": ["DD_TRACE_INTEGRATION_RMI_SERVER_ENABLED", "DD_INTEGRATION_RMI_SERVER_ENABLED"]
+      }
+    ],
+    "DD_TRACE_ROCKETMQ5_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "true",
+        "aliases": ["DD_TRACE_INTEGRATION_ROCKETMQ5_ENABLED", "DD_INTEGRATION_ROCKETMQ5_ENABLED"]
+      }
+    ],
+    "DD_TRACE_ROCKETMQ_5_0_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "true",
+        "aliases": ["DD_TRACE_INTEGRATION_ROCKETMQ_5_0_ENABLED", "DD_INTEGRATION_ROCKETMQ_5_0_ENABLED"]
+      }
+    ],
+    "DD_TRACE_ROCKETMQ_ANALYTICS_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": ["DD_ROCKETMQ_ANALYTICS_ENABLED"]
+      }
+    ],
+    "DD_TRACE_ROCKETMQ_ANALYTICS_SAMPLE_RATE": [
+      {
+        "version": "A",
+        "type": "decimal",
+        "default": "1.0",
+        "aliases": ["DD_ROCKETMQ_ANALYTICS_SAMPLE_RATE"]
+      }
+    ],
+    "DD_TRACE_ROCKETMQ_CLIENT_ANALYTICS_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "false",
+        "aliases": ["DD_ROCKETMQ_CLIENT_ANALYTICS_ENABLED"]
+      }
+    ],
+    "DD_TRACE_ROCKETMQ_CLIENT_ANALYTICS_SAMPLE_RATE": [
+      {
+        "version": "A",
+        "type": "decimal",
+        "default": "1.0",
+        "aliases": ["DD_ROCKETMQ_CLIENT_ANALYTICS_SAMPLE_RATE"]
+      }
+    ],
+    "DD_TRACE_ROCKETMQ_CLIENT_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "true",
+        "aliases": ["DD_TRACE_INTEGRATION_ROCKETMQ_CLIENT_ENABLED", "DD_INTEGRATION_ROCKETMQ_CLIENT_ENABLED"]
+      }
+    ],
+    "DD_TRACE_ROCKETMQ_CLIENT_JAVA_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "true",
+        "aliases": ["DD_TRACE_INTEGRATION_ROCKETMQ_CLIENT_JAVA_ENABLED", "DD_INTEGRATION_ROCKETMQ_CLIENT_JAVA_ENABLED"]
+      }
+    ],
+    "DD_TRACE_ROCKETMQ_ENABLED": [
+      {
+        "version": "A",
+        "type": "boolean",
+        "default": "true",
+        "aliases": ["DD_TRACE_INTEGRATION_ROCKETMQ_ENABLED", "DD_INTEGRATION_ROCKETMQ_ENABLED"]
       }
     ],
     "DD_TRACE_RUNNABLE_ENABLED": [

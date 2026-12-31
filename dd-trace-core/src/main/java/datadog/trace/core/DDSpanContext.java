@@ -1000,6 +1000,13 @@ public class DDSpanContext
   }
 
   @Override
+  public void setPathwayContext(PathwayContext pathwayContext) {
+    if (pathwayContext != null) {
+      this.pathwayContext = pathwayContext;
+    }
+  }
+
+  @Override
   public void mergePathwayContext(PathwayContext pathwayContext) {
     if (pathwayContext == null) {
       return;

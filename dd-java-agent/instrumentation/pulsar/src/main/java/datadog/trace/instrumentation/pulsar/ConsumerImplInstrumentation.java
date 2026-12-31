@@ -1,181 +1,114 @@
 package datadog.trace.instrumentation.pulsar;
 
 import static datadog.trace.agent.tooling.bytebuddy.matcher.NameMatchers.named;
-import static datadog.trace.instrumentation.pulsar.ConsumerDecorator.startAndEnd;
-import static datadog.trace.instrumentation.pulsar.ConsumerDecorator.wrap;
-import static datadog.trace.instrumentation.pulsar.ConsumerDecorator.wrapBatch;
-import static datadog.trace.instrumentation.pulsar.PulsarRequest.*;
 import static net.bytebuddy.matcher.ElementMatchers.isConstructor;
-import static net.bytebuddy.matcher.ElementMatchers.isMethod;
-import static net.bytebuddy.matcher.ElementMatchers.isProtected;
+import static net.bytebuddy.matcher.ElementMatchers.isDeclaredBy;
+import static net.bytebuddy.matcher.ElementMatchers.isPublic;
+import static net.bytebuddy.matcher.ElementMatchers.namedOneOf;
 import static net.bytebuddy.matcher.ElementMatchers.takesArgument;
-import static net.bytebuddy.matcher.ElementMatchers.takesArguments;
 
-import com.google.auto.service.AutoService;
 import datadog.trace.agent.tooling.Instrumenter;
-import datadog.trace.agent.tooling.InstrumenterModule;
-import datadog.trace.bootstrap.ContextStore;
 import datadog.trace.bootstrap.InstrumentationContext;
-import java.util.HashMap;
-import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import net.bytebuddy.asm.Advice;
 import org.apache.pulsar.client.api.Consumer;
-import org.apache.pulsar.client.api.Message;
-import org.apache.pulsar.client.api.Messages;
-import org.apache.pulsar.client.api.PulsarClient;
 import org.apache.pulsar.client.impl.PulsarClientImpl;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.apache.pulsar.client.impl.conf.ConsumerConfigurationData;
 
-@AutoService(InstrumenterModule.class)
-public final class ConsumerImplInstrumentation extends InstrumenterModule.Tracing
-    implements Instrumenter.ForKnownTypes,Instrumenter.HasMethodAdvice {
+public final class ConsumerImplInstrumentation
+    implements Instrumenter.ForKnownTypes, Instrumenter.HasMethodAdvice {
+  private final String impl;
 
-  private static final Logger log = LoggerFactory.getLogger(ConsumerImplInstrumentation.class);
-
-  public ConsumerImplInstrumentation() {
-    super("pulsar");
+  ConsumerImplInstrumentation(String impl) {
+    this.impl = impl;
   }
 
   @Override
   public String[] knownMatchingTypes() {
     return new String[] {
-      "org.apache.pulsar.client.impl.ConsumerImpl",
-      "org.apache.pulsar.client.impl.MultiTopicsConsumerImpl"
+      impl + "ConsumerBase", impl + "ConsumerImpl", impl + "MultiTopicsConsumerImpl"
     };
   }
 
   @Override
-  public Map<String, String> contextStore() {
-    Map<String, String> store = new HashMap<>(1);
-    store.put("org.apache.pulsar.client.api.Consumer", String.class.getName());
-    return store;
+  public void methodAdvice(MethodTransformer transformer) {
+    String name = ConsumerImplInstrumentation.class.getName();
+    transformer.applyAdvice(
+        isConstructor()
+            .and(isDeclaredBy(named(impl + "ConsumerImpl")))
+            .and(takesArgument(0, named(impl + "PulsarClientImpl"))),
+        name + "$SingleConsumerAdvice");
+    transformer.applyAdvice(
+        isConstructor()
+            .and(isDeclaredBy(named(impl + "MultiTopicsConsumerImpl")))
+            .and(takesArgument(0, named(impl + "PulsarClientImpl"))),
+        name + "$MultiConsumerAdvice");
+    // internalReceive also runs for listener dispatch, retries and SDK prefetch.
+    transformer.applyAdvice(
+        isPublic()
+            .and(isDeclaredBy(named(impl + "ConsumerBase")))
+            .and(namedOneOf("receive", "batchReceive")),
+        name + "$ReceiveAdvice");
+    transformer.applyAdvice(
+        isPublic()
+            .and(isDeclaredBy(named(impl + "ConsumerBase")))
+            .and(namedOneOf("receiveAsync", "batchReceiveAsync")),
+        name + "$AsyncReceiveAdvice");
   }
 
-  @Override
-  public String[] helperClassNames() {
-    return new String[] {
-      packageName + ".ConsumerDecorator",
-      packageName + ".UrlParser",
-      packageName + ".UrlData",
-      packageName + ".ProducerData",
-      packageName + ".BasePulsarRequest",
-      packageName + ".MessageTextMapGetter",
-      packageName + ".MessageTextMapSetter",
-      packageName + ".PulsarBatchRequest",
-      packageName + ".PulsarRequest",
-      packageName + ".MessageStore",
-    };
-  }
-
-  @Override
-  public void methodAdvice(MethodTransformer transformation) {
-    String className = ConsumerImplInstrumentation.class.getName();
-    transformation.applyAdvice(isConstructor(), className + "$ConsumerConstructorAdvice");
-
-    transformation.applyAdvice(
-        isMethod()
-            .and(isProtected())
-            .and(named("internalReceive"))
-            .and(takesArguments(2))
-            .and(takesArgument(1, named("java.util.concurrent.TimeUnit"))),
-        className + "$ConsumerInternalReceiveAdvice");
-
-    // internalReceive will apply to Consumer#receive()
-    transformation.applyAdvice(
-        isMethod().and(isProtected()).and(named("internalReceive")).and(takesArguments(0)),
-        className + "$ConsumerSyncReceiveAdvice");
-
-    // internalReceiveAsync will apply to Consumer#receiveAsync()
-    transformation.applyAdvice(
-        isMethod().and(isProtected()).and(named("internalReceiveAsync")).and(takesArguments(0)),
-        className + "$ConsumerAsyncReceiveAdvice");
-
-    // internalBatchReceiveAsync will apply to Consumer#batchReceive() and
-    // Consumer#batchReceiveAsync()
-    transformation.applyAdvice(
-        isMethod()
-            .and(isProtected())
-            .and(named("internalBatchReceiveAsync"))
-            .and(takesArguments(0)),
-        className + "$ConsumerBatchAsyncReceiveAdvice");
-  }
-
-  public static class ConsumerConstructorAdvice { // 初始化
+  public static final class SingleConsumerAdvice {
     @Advice.OnMethodExit(suppress = Throwable.class)
-    public static void onExit(
-        @Advice.This Consumer<?> consumer, @Advice.Argument(value = 0) PulsarClient client) {
-      PulsarClientImpl pulsarClient = (PulsarClientImpl) client;
-      String url = pulsarClient.getLookup().getServiceUrl();
-      //  VirtualFieldStore.inject(consumer, url);
-      ContextStore<Consumer, String> contextStore =
-          InstrumentationContext.get(Consumer.class, String.class);
-      contextStore.put(consumer, url);
-    }
-  }
-
-  public static class ConsumerInternalReceiveAdvice {
-    @Advice.OnMethodExit(onThrowable = Throwable.class, suppress = Throwable.class)
-    public static void onExit(
+    public static void exit(
         @Advice.This Consumer<?> consumer,
-        @Advice.Return Message<?> message,
-        @Advice.Thrown Throwable throwable) {
-      ContextStore<Consumer, String> contextStore =
-          InstrumentationContext.get(Consumer.class, String.class);
-      String brokerUrl = contextStore.get(consumer);
-      if (message == null) {
-        return;
+        @Advice.Argument(0) PulsarClientImpl client,
+        @Advice.FieldValue("hasParentConsumer") boolean hasParent) {
+      // MultiTopicsConsumerImpl calls receiveAsync on its children to fill a local queue.
+      if (!hasParent) {
+        InstrumentationContext.get(Consumer.class, ConsumerData.class)
+            .put(
+                consumer,
+                new ConsumerData(client.getLookup().getServiceUrl(), consumer.getSubscription()));
       }
-
-      startAndEnd(create(message), throwable, brokerUrl);
     }
   }
 
-  @SuppressWarnings("unused")
-  public static class ConsumerSyncReceiveAdvice {
+  public static final class MultiConsumerAdvice {
+    @Advice.OnMethodExit(suppress = Throwable.class)
+    public static void exit(
+        @Advice.This Consumer<?> consumer, @Advice.Argument(0) PulsarClientImpl client) {
+      InstrumentationContext.get(Consumer.class, ConsumerData.class)
+          .put(
+              consumer,
+              new ConsumerData(client.getLookup().getServiceUrl(), consumer.getSubscription()));
+    }
+  }
 
-    @Advice.OnMethodExit(onThrowable = Throwable.class, suppress = Throwable.class)
-    public static void onExit(
+  public static final class AsyncReceiveAdvice {
+    @Advice.OnMethodExit(suppress = Throwable.class)
+    public static void exit(
         @Advice.This Consumer<?> consumer,
-        @Advice.Return Message<?> message,
-        @Advice.Thrown Throwable throwable) {
-      if (message == null) {
-        return;
+        @Advice.FieldValue("conf") ConsumerConfigurationData<?> conf,
+        @Advice.Return CompletableFuture<?> result) {
+      if (result != null) {
+        ConsumerData data =
+            InstrumentationContext.get(Consumer.class, ConsumerData.class).get(consumer);
+        if (data != null) {
+          data.observeAsync(result, conf.isPoolMessages());
+        }
       }
-      ContextStore<Consumer, String> contextStore =
-          InstrumentationContext.get(Consumer.class, String.class);
-      String brokerUrl = contextStore.get(consumer);
-
-      startAndEnd(create(message), throwable, brokerUrl);
     }
   }
 
-  public static class ConsumerAsyncReceiveAdvice {
-
-    @Advice.OnMethodExit(onThrowable = Throwable.class, suppress = Throwable.class)
-    public static void onExit(
-        @Advice.This Consumer<?> consumer,
-        @Advice.Return(readOnly = false) CompletableFuture<Message<?>> future) {
-      ContextStore<Consumer, String> contextStore =
-          InstrumentationContext.get(Consumer.class, String.class);
-      String brokerUrl = contextStore.get(consumer);
-
-      future = wrap(future, brokerUrl);
-    }
-  }
-
-  @SuppressWarnings("unused")
-  public static class ConsumerBatchAsyncReceiveAdvice {
-
-    @Advice.OnMethodExit(onThrowable = Throwable.class, suppress = Throwable.class)
-    public static void onExit(
-        @Advice.This Consumer<?> consumer,
-        @Advice.Return(readOnly = false) CompletableFuture<Messages<?>> future) {
-      ContextStore<Consumer, String> contextStore =
-          InstrumentationContext.get(Consumer.class, String.class);
-      String brokerUrl = contextStore.get(consumer);
-      future = wrapBatch(future, brokerUrl);
+  public static final class ReceiveAdvice {
+    @Advice.OnMethodExit(suppress = Throwable.class)
+    public static void exit(@Advice.This Consumer<?> consumer, @Advice.Return Object result) {
+      if (result != null) {
+        ConsumerData data =
+            InstrumentationContext.get(Consumer.class, ConsumerData.class).get(consumer);
+        if (data != null) {
+          data.accept(result, null);
+        }
+      }
     }
   }
 }

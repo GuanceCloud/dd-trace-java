@@ -1,7 +1,9 @@
 package datadog.trace.instrumentation.rocketmq;
 
 import static java.util.Collections.singletonMap;
-import static net.bytebuddy.matcher.ElementMatchers.*;
+import static net.bytebuddy.matcher.ElementMatchers.isMethod;
+import static net.bytebuddy.matcher.ElementMatchers.named;
+import static net.bytebuddy.matcher.ElementMatchers.takesArguments;
 
 import com.google.auto.service.AutoService;
 import datadog.context.ContextScope;
@@ -35,18 +37,6 @@ public class RocketMqInstrumentation extends InstrumenterModule.Tracing
   @Override
   public ElementMatcher<TypeDescription> hierarchyMatcher() {
     return named(hierarchyMarkerType());
-  }
-
-  @Override
-  public String[] helperClassNames() {
-    return new String[] {
-      packageName + ".RocketMqHook",
-      packageName + ".TracingConsumeMessageHookImpl",
-      packageName + ".TracingSendMessageHookImpl",
-      packageName + ".RocketMqDecorator",
-      packageName + ".TextMapExtractAdapter",
-      packageName + ".TextMapInjectAdapter",
-    };
   }
 
   @Override

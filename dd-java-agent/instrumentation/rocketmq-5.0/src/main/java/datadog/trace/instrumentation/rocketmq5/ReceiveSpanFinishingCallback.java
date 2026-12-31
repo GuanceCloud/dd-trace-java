@@ -1,8 +1,8 @@
 package datadog.trace.instrumentation.rocketmq5;
 
 import static datadog.trace.bootstrap.instrumentation.api.AgentPropagation.extractContextAndGetSpanContext;
-import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.*;
-import static datadog.trace.bootstrap.instrumentation.api.Java8BytecodeBridge.spanFromScope;
+import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activateSpan;
+import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.startSpan;
 import static datadog.trace.instrumentation.rocketmq5.MessageViewGetter.GetterView;
 
 import apache.rocketmq.v2.ReceiveMessageRequest;
@@ -18,8 +18,11 @@ public class ReceiveSpanFinishingCallback implements FutureCallback<ReceiveMessa
 
   private final ReceiveMessageRequest request;
   private final Timer timer;
+  private final boolean simpleConsumer;
 
-  public ReceiveSpanFinishingCallback(ReceiveMessageRequest request, Timer timer) {
+  public ReceiveSpanFinishingCallback(
+      ReceiveMessageRequest request, Timer timer, boolean simpleConsumer) {
+    this.simpleConsumer = simpleConsumer;
     this.request = request;
     this.timer = timer;
   }
@@ -35,7 +38,6 @@ public class ReceiveSpanFinishingCallback implements FutureCallback<ReceiveMessa
     String topic = request.getMessageQueue().getTopic().getName();
 
     for (MessageViewImpl messageView : messageViews) {
-      //  propagate().inject(span.context(),messageView,setterView);
       AgentSpanContext parentContext = extractContextAndGetSpanContext(messageView, GetterView);
       AgentSpan childSpan;
       if (null != parentContext) {
@@ -45,14 +47,18 @@ public class ReceiveSpanFinishingCallback implements FutureCallback<ReceiveMessa
       }
       childSpan.setServiceName("rocketmq-consume");
       childSpan.setTag("messageID", messageView.getMessageId());
-      ContextScope scopeC = activateSpan(childSpan);
-      spanFromScope(scopeC).setSpanType("rocketmq");
-      spanFromScope(scopeC).setTag("groupID", consumerGroup);
-      spanFromScope(scopeC).setTag("topic", topic);
-      spanFromScope(scopeC).setTag("status", "success");
-
-      scopeC.close();
-      spanFromScope(scopeC).finish();
+      try (ContextScope ignored = activateSpan(childSpan)) {
+        childSpan.setSpanType("rocketmq");
+        childSpan.setTag("groupID", consumerGroup);
+        childSpan.setTag("topic", topic);
+        childSpan.setTag("status", "success");
+        // Push consumers checkpoint at listener delivery, after local buffering.
+        if (simpleConsumer) {
+          RocketMqDataStreams.consume(childSpan, parentContext, messageView, consumerGroup);
+        }
+      } finally {
+        childSpan.finish();
+      }
     }
   }
 

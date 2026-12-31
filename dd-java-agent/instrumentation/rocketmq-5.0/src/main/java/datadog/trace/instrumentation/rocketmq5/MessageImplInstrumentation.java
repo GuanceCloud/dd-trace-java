@@ -26,7 +26,7 @@ public class MessageImplInstrumentation extends InstrumenterModule.Tracing
   public static String CLASS_NAME = "";
 
   public MessageImplInstrumentation() {
-    super("rocketmq-5.0");
+    super("rocketmq-5.0", "rocketmq5", "rocketmq-client-java");
   }
 
   @Override
@@ -37,17 +37,6 @@ public class MessageImplInstrumentation extends InstrumenterModule.Tracing
   @Override
   public ElementMatcher<TypeDescription> hierarchyMatcher() {
     return named(hierarchyMarkerType());
-  }
-
-  @Override
-  public String[] helperClassNames() {
-    return new String[] {
-      packageName + ".ReceiveSpanFinishingCallback",
-      packageName + ".MessageListenerWrapper",
-      packageName + ".MessageMapSetter",
-      packageName + ".MessageViewGetter",
-      packageName + ".SendSpanFinishingCallback",
-    };
   }
 
   @Override

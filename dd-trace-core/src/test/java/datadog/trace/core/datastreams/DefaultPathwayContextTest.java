@@ -60,6 +60,38 @@ public class DefaultPathwayContextTest extends DDCoreJavaSpecification {
     pointConsumer = new CapturingPointConsumer();
   }
 
+  @Test
+  void batchForkKeepsParentClockAndLoopProtection() throws IOException {
+    ControllableTimeSource time = new ControllableTimeSource();
+    DefaultPathwayContext parent = new DefaultPathwayContext(time, "service");
+    parent.setCheckpoint(
+        fromTags(DataStreamsTags.create("test", DataStreamsTags.Direction.INBOUND, "source")),
+        pointConsumer);
+    long source = parent.getHash();
+    String before = parent.encode();
+    DefaultPathwayContext snapshot = parent.fork();
+    time.advance(100);
+    DefaultPathwayContext first = snapshot.fork();
+    first.setCheckpoint(
+        fromTags(DataStreamsTags.create("test", DataStreamsTags.Direction.OUTBOUND, "first")),
+        pointConsumer);
+    time.advance(100);
+    snapshot
+        .fork()
+        .setCheckpoint(
+            fromTags(DataStreamsTags.create("test", DataStreamsTags.Direction.OUTBOUND, "second")),
+            pointConsumer);
+    assertEquals(100, pointConsumer.points.get(1).getEdgeLatencyNano());
+    assertEquals(200, pointConsumer.points.get(2).getEdgeLatencyNano());
+    assertEquals(before, parent.encode());
+    first
+        .fork()
+        .setCheckpoint(
+            fromTags(DataStreamsTags.create("test", DataStreamsTags.Direction.OUTBOUND, "next")),
+            pointConsumer);
+    assertEquals(source, pointConsumer.points.get(3).getParentHash());
+  }
+
   private static void verifyFirstPoint(StatsPoint point) {
     assertEquals(0L, point.getParentHash());
     assertEquals(0L, point.getPathwayLatencyNano());

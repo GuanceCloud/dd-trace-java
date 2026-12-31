@@ -1,11 +1,11 @@
 package datadog.trace.instrumentation.pulsar;
 
 public final class ProducerData {
-  public final String url;
+  public final UrlData url;
   public final String topic;
 
   private ProducerData(String url, String topic) {
-    this.url = url;
+    this.url = UrlParser.parseUrl(url);
     this.topic = topic;
   }
 

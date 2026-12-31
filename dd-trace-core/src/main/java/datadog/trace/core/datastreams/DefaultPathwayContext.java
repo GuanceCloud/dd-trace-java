@@ -79,6 +79,21 @@ public class DefaultPathwayContext implements PathwayContext {
   }
 
   @Override
+  public DefaultPathwayContext fork() {
+    DefaultPathwayContext copy = new DefaultPathwayContext(timeSource, serviceNameOverride);
+    synchronized (this) {
+      copy.started = started;
+      copy.pathwayStartNanos = pathwayStartNanos;
+      copy.pathwayStartNanoTicks = pathwayStartNanoTicks;
+      copy.edgeStartNanoTicks = edgeStartNanoTicks;
+      copy.hash = hash;
+      copy.closestOppositeDirectionHash = closestOppositeDirectionHash;
+      copy.previousDirection = previousDirection;
+    }
+    return copy;
+  }
+
+  @Override
   public boolean isStarted() {
     return started;
   }

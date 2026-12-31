@@ -1,24 +1,37 @@
 package datadog.trace.instrumentation.rocketmq;
 
 import static datadog.context.propagation.Propagators.defaultPropagator;
+import static datadog.trace.api.datastreams.DataStreamsTags.Direction.INBOUND;
+import static datadog.trace.bootstrap.instrumentation.api.AgentPropagation.DSM_CONCERN;
 import static datadog.trace.bootstrap.instrumentation.api.AgentPropagation.extractContextAndGetSpanContext;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activateSpan;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.startSpan;
+import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.traceConfig;
 import static datadog.trace.bootstrap.instrumentation.api.Java8BytecodeBridge.spanFromScope;
 import static datadog.trace.instrumentation.rocketmq.TextMapExtractAdapter.GETTER;
 import static datadog.trace.instrumentation.rocketmq.TextMapInjectAdapter.SETTER;
 
+import datadog.context.Context;
 import datadog.context.ContextScope;
+import datadog.context.propagation.Propagator;
+import datadog.context.propagation.Propagators;
 import datadog.trace.api.Config;
+import datadog.trace.api.datastreams.AgentDataStreamsMonitoring;
+import datadog.trace.api.datastreams.DataStreamsContext;
+import datadog.trace.api.datastreams.DataStreamsTags;
+import datadog.trace.api.datastreams.PathwayContext;
 import datadog.trace.api.naming.SpanNaming;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpanContext;
+import datadog.trace.bootstrap.instrumentation.api.AgentTracer;
 import datadog.trace.bootstrap.instrumentation.api.InternalSpanTypes;
 import datadog.trace.bootstrap.instrumentation.api.Tags;
 import datadog.trace.bootstrap.instrumentation.api.UTF8BytesString;
 import datadog.trace.bootstrap.instrumentation.decorator.ClientDecorator;
+import datadog.trace.bootstrap.instrumentation.messaging.MessageCheckpoint;
 import java.lang.reflect.Method;
 import java.net.SocketAddress;
+import java.util.List;
 import java.util.function.Supplier;
 import org.apache.rocketmq.client.hook.ConsumeMessageContext;
 import org.apache.rocketmq.client.hook.SendMessageContext;
@@ -30,7 +43,7 @@ import org.slf4j.LoggerFactory;
 
 public class RocketMqDecorator extends ClientDecorator {
   private static final Logger log = LoggerFactory.getLogger(RocketMqDecorator.class);
-  private static final String ROCKETMQ = "rocketmq";
+  static final String ROCKETMQ = "rocketmq";
   public static final CharSequence ROCKETMQ_NAME = UTF8BytesString.create("rocketmq");
   private static final String BROKER_HOST = "bornHost";
   private static final String BROKER_ADDR = "bornAddr";
@@ -137,12 +150,63 @@ public class RocketMqDecorator extends ClientDecorator {
       span.setTag(MESSAGING_ROCKETMQ_BROKER_ADDRESS, getBrokerHost(storeHost));
     }
     afterStart(span);
+    if (traceConfig().isDataStreamsEnabled()) {
+      checkpointBatch(context, span, parentContext);
+    }
     ContextScope scope = activateSpan(span);
     if (log.isDebugEnabled()) {
       log.debug("consumer span start topic:{}", ext.getTopic());
     }
 
     return scope;
+  }
+
+  private void checkpointBatch(
+      ConsumeMessageContext context, AgentSpan span, AgentSpanContext extracted) {
+    AgentDataStreamsMonitoring monitoring = AgentTracer.get().getDataStreamsMonitoring();
+    List<MessageExt> messages = context.getMsgList();
+    Propagator extractor = Propagators.forConcern(DSM_CONCERN);
+    DataStreamsTags tags = null;
+    String topic = null;
+    // Only the first record owns the consumer span. Keep other records' pathways independent.
+    for (int i = 0; i < messages.size(); i++) {
+      try {
+        MessageExt message = messages.get(i);
+        if (topic == null || !topic.equals(message.getTopic())) {
+          topic = message.getTopic();
+          tags =
+              DataStreamsTags.createBounded(ROCKETMQ, INBOUND, topic, context.getConsumerGroup());
+        }
+        DataStreamsContext dsm = inbound(message, tags);
+        // Trace extraction may restart or ignore a trace. DSM follows the record's own header.
+        PathwayContext pathway = i == 0 && extracted != null ? extracted.getPathwayContext() : null;
+        if (pathway == null || !pathway.isStarted()) {
+          AgentSpan parent =
+              AgentSpan.fromContext(extractor.extract(Context.root(), message, GETTER));
+          pathway = parent == null ? null : parent.spanContext().getPathwayContext();
+        }
+        if (pathway == null) {
+          pathway = monitoring.newPathwayContext();
+        }
+        if (i == 0) {
+          span.spanContext().setPathwayContext(pathway);
+          monitoring.setCheckpoint(span, dsm);
+        } else {
+          pathway.setCheckpoint(dsm, monitoring::add);
+        }
+      } catch (Throwable failure) {
+        log.debug("Unable to checkpoint RocketMQ delivery", failure);
+      }
+    }
+  }
+
+  private static DataStreamsContext inbound(MessageExt message, DataStreamsTags tags) {
+    long born = message.getBornTimestamp();
+    return DataStreamsContext.create(
+        tags,
+        born > 0 && born <= System.currentTimeMillis() ? born : 0,
+        RocketMqSendState.bodySize(message)
+            + MessageCheckpoint.headerBytes(message.getProperties()));
   }
 
   private static String getBrokerHost(SocketAddress storeHost) {

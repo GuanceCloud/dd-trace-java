@@ -1,5 +1,6 @@
 package datadog.trace.core.datastreams;
 
+import static datadog.trace.api.datastreams.DataStreamsTags.DEFAULT_GROUP_LIMIT;
 import static datadog.trace.api.datastreams.DataStreamsTransactionExtractor.Type.KAFKA_PRODUCE_HEADERS;
 import static datadog.trace.core.datastreams.DefaultDataStreamsMonitoring.FEATURE_CHECK_INTERVAL_NANOS;
 import static datadog.trace.core.datastreams.DefaultDataStreamsMonitoringTestBridge.getThreadState;
@@ -196,6 +197,54 @@ public class DefaultDataStreamsMonitoringTest extends DDCoreJavaSpecification {
         });
 
     assertEquals(keyValue, extracted[0]);
+  }
+
+  @Test
+  void groupBudgetIsOptInAndDoesNotChangeHashes() {
+    DataStreamsTags limited = DataStreamsTags.createBounded("custom", null, "orders", null);
+    DataStreamsTags standard = DataStreamsTags.create("custom", null, "orders");
+    assertEquals(standard.getHash(), limited.getHash());
+    assertEquals(standard.getAggregationHash(), limited.getAggregationHash());
+    StatsBucket bucket = new StatsBucket(0, DEFAULT_BUCKET_DURATION_NANOS);
+    for (int i = 0; i <= DEFAULT_GROUP_LIMIT; i++) {
+      bucket.addPoint(new StatsPoint(limited, i, i, i, 0, 1, 1, 1, "service"));
+    }
+    bucket.addPoint(new StatsPoint(standard, -1, 0, -1, 0, 1, 1, 1, "service"));
+    assertEquals(DEFAULT_GROUP_LIMIT + 1, bucket.getGroups().size());
+    assertEquals(1, bucket.getDroppedPoints());
+  }
+
+  @Test
+  void highCardinalityMqPathsKeepAdmittedGroupsUntilTheWindowEnds() {
+    StatsBucket bucket = new StatsBucket(0, DEFAULT_BUCKET_DURATION_NANOS);
+    DataStreamsTags rocket = DataStreamsTags.createBounded("rocketmq", null, "orders", "stock");
+    DataStreamsTags pulsar = DataStreamsTags.createBounded("pulsar", null, "orders", "stock");
+    DataStreamsTags kafka = DataStreamsTags.create("kafka", null, "orders", "stock", null);
+    DataStreamsTags manual =
+        DataStreamsTags.createManual("rocketmq", DataStreamsTags.Direction.INBOUND, "orders");
+    int paths = DEFAULT_GROUP_LIMIT + 1;
+    int cycles = 4;
+    for (int cycle = 0; cycle < cycles; cycle++) {
+      for (int i = 1; i <= paths; i++) {
+        bucket.addPoint(new StatsPoint(rocket, i, i, i, 0, 1, 1, 1, "service"));
+        bucket.addPoint(new StatsPoint(pulsar, i, i, paths + i, 0, 1, 1, 1, "service"));
+      }
+      bucket.addPoint(new StatsPoint(kafka, 0, 0, 0, 0, 1, 1, 1, "service"));
+      bucket.addPoint(new StatsPoint(manual, -1, 0, -1, 0, 1, 1, 1, "service"));
+    }
+    assertEquals(2 * DEFAULT_GROUP_LIMIT + 2, bucket.getGroups().size());
+    assertEquals(2 * cycles, bucket.getDroppedPoints());
+    assertTrue(
+        bucket.getGroups().stream().allMatch(g -> g.getPathwayLatency().getCount() == cycles));
+    assertTrue(bucket.getGroups().stream().noneMatch(g -> g.getParentHash() == paths));
+
+    StatsBucket next =
+        new StatsBucket(DEFAULT_BUCKET_DURATION_NANOS, DEFAULT_BUCKET_DURATION_NANOS);
+    next.addPoint(
+        new StatsPoint(
+            rocket, paths, paths, paths, DEFAULT_BUCKET_DURATION_NANOS, 1, 1, 1, "service"));
+    assertEquals(1, next.getGroups().size());
+    assertEquals(0, next.getDroppedPoints());
   }
 
   @Test

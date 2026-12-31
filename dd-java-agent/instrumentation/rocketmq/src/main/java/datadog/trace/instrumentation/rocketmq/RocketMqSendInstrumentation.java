@@ -12,15 +12,13 @@ import datadog.trace.bootstrap.InstrumentationContext;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import java.util.Map;
 import net.bytebuddy.asm.Advice;
-import net.bytebuddy.description.type.TypeDescription;
-import net.bytebuddy.matcher.ElementMatcher;
 import org.apache.rocketmq.client.hook.SendMessageContext;
 import org.apache.rocketmq.client.impl.producer.DefaultMQProducerImpl;
 import org.apache.rocketmq.client.producer.DefaultMQProducer;
 
 @AutoService(InstrumenterModule.class)
 public class RocketMqSendInstrumentation extends InstrumenterModule.Tracing
-    implements Instrumenter.ForTypeHierarchy, Instrumenter.HasMethodAdvice {
+    implements Instrumenter.ForSingleType, Instrumenter.HasMethodAdvice {
 
   public static final String CLASS_NAME = "org.apache.rocketmq.client.producer.DefaultMQProducer";
 
@@ -29,31 +27,14 @@ public class RocketMqSendInstrumentation extends InstrumenterModule.Tracing
   }
 
   @Override
-  public String hierarchyMarkerType() {
+  public String instrumentedType() {
     return CLASS_NAME;
-  }
-
-  @Override
-  public ElementMatcher<TypeDescription> hierarchyMatcher() {
-    return named(hierarchyMarkerType());
   }
 
   @Override
   public Map<String, String> contextStore() {
     return singletonMap(
         "org.apache.rocketmq.client.hook.SendMessageContext", AgentSpan.class.getName());
-  }
-
-  @Override
-  public String[] helperClassNames() {
-    return new String[] {
-      packageName + ".RocketMqHook",
-      packageName + ".TracingSendMessageHookImpl",
-      packageName + ".TracingConsumeMessageHookImpl",
-      packageName + ".RocketMqDecorator",
-      packageName + ".TextMapExtractAdapter",
-      packageName + ".TextMapInjectAdapter",
-    };
   }
 
   @Override

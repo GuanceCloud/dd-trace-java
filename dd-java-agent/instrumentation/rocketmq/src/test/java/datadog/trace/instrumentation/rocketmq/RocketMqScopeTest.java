@@ -1,5 +1,6 @@
 package datadog.trace.instrumentation.rocketmq;
 
+import static datadog.trace.api.datastreams.PathwayContext.PROPAGATION_KEY_BASE64;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activateSpan;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activeSpan;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.startSpan;
@@ -34,15 +35,15 @@ class RocketMqScopeTest extends AbstractInstrumentationTest {
       hook.sendMessageBefore(context);
       assertSame(parent, activeSpan());
       assertNotNull(context.getMessage().getProperty("x-datadog-trace-id"));
+      assertNull(context.getMessage().getProperty(PROPAGATION_KEY_BASE64));
     } finally {
       parent.finish();
     }
     Thread worker =
-        new Thread(
-            () -> {
-              hook.sendMessageAfter(context);
-              assertNull(activeSpan());
-            });
+        new Thread(() -> {
+          hook.sendMessageAfter(context);
+          assertNull(activeSpan());
+        });
     worker.start();
     worker.join(5000);
     assertFalse(worker.isAlive());
