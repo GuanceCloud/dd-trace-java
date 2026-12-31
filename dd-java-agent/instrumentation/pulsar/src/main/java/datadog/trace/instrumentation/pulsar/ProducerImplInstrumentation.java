@@ -64,14 +64,14 @@ public final class ProducerImplInstrumentation
     public static ContextScope onEnter(
         @Advice.This ProducerImpl<?> producer,
         @Advice.Argument(0) Message<?> message,
-        @Advice.Argument(value = 1, readOnly = false) SendCallback callback,
+        @Advice.Argument(1) SendCallback callback,
         @Advice.Local("completion") SendCompletion completion) {
 
       ContextStore<ProducerImpl, ProducerData> contextStore =
           InstrumentationContext.get(ProducerImpl.class, ProducerData.class);
       ProducerData producerData = contextStore.get(producer);
 
-      if (producerData == null || callback == null) {
+      if (producerData == null || !SendCompletion.isSdkCallback(callback)) {
         return null;
       }
 
@@ -80,9 +80,8 @@ public final class ProducerImplInstrumentation
       ContextScope scope = ProducerDecorator.start(request, producer);
 
       completion = new SendCompletion(spanFromScope(scope));
-      callback =
-          completion.bind(
-              callback, InstrumentationContext.get(SendCallback.class, SendCompletion.class));
+      InstrumentationContext.get(SendCallback.class, SendCompletion.class)
+          .put(callback, completion);
       return scope;
     }
 

@@ -261,21 +261,6 @@ public class RocketMqDecorator extends ClientDecorator {
     }
     afterStart(span);
     defaultPropagator().inject(span, context, SETTER);
-    try {
-      DataStreamsContext dsm = RocketMqSendState.checkpoint(message);
-      if (dsm != null) {
-        PathwayContext pathway = span.spanContext().getPathwayContext();
-        AgentDataStreamsMonitoring monitoring = AgentTracer.get().getDataStreamsMonitoring();
-        MessageCheckpoint point = new MessageCheckpoint();
-        String encoded = point.encode(pathway, dsm);
-        if (encoded != null) {
-          RocketMqSendState.inject(message, encoded);
-          point.submit(monitoring, span, MessageCheckpoint.headerBytes(message.getProperties()));
-        }
-      }
-    } catch (Throwable failure) {
-      log.debug("Unable to checkpoint RocketMQ send", failure);
-    }
     // Send hooks can complete on a different thread. Keep only the span, never a thread scope.
 
     if (log.isDebugEnabled()) {

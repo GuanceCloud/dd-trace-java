@@ -1,7 +1,6 @@
 package datadog.trace.bootstrap.instrumentation.messaging;
 
 import static datadog.trace.api.DDTags.PATHWAY_HASH;
-import static datadog.trace.api.datastreams.PathwayContext.PROPAGATION_KEY_BASE64;
 
 import datadog.trace.api.datastreams.AgentDataStreamsMonitoring;
 import datadog.trace.api.datastreams.DataStreamsContext;
@@ -16,12 +15,6 @@ import java.util.function.Consumer;
 /** Hold a send checkpoint until its own propagation header and final message size are known. */
 public final class MessageCheckpoint implements Consumer<StatsPoint> {
   private StatsPoint point;
-  private long recordHeaderBytes;
-
-  /** Batch records have their own headers in addition to the shared envelope. */
-  public void setRecordHeaders(Map<String, String> properties) {
-    recordHeaderBytes = headerBytes(properties);
-  }
 
   @Override
   public void accept(StatsPoint point) {
@@ -36,13 +29,12 @@ public final class MessageCheckpoint implements Consumer<StatsPoint> {
     }
   }
 
-  /** Publish the original timing and hashes, adding headers only once, before enqueueing. */
+  /** A batch shares the timing and hash but publishes the payload size of each record. */
   public void submit(AgentDataStreamsMonitoring monitoring, AgentSpan span, long headerBytes) {
     StatsPoint saved = point;
     if (saved == null) {
       return;
     }
-    point = null;
     monitoring.add(
         new StatsPoint(
             saved.getTags(),
@@ -52,7 +44,7 @@ public final class MessageCheckpoint implements Consumer<StatsPoint> {
             saved.getTimestampNanos(),
             saved.getPathwayLatencyNano(),
             saved.getEdgeLatencyNano(),
-            saved.getPayloadSizeBytes() + recordHeaderBytes + headerBytes,
+            saved.getPayloadSizeBytes() + headerBytes,
             saved.getServiceNameOverride()));
     if (span != null && saved.getHash() != 0) {
       span.setTag(PATHWAY_HASH, Long.toUnsignedString(saved.getHash()));
@@ -61,18 +53,10 @@ public final class MessageCheckpoint implements Consumer<StatsPoint> {
 
   /** Logical message headers count UTF-8 keys and values, without transport framing. */
   public static long headerBytes(Map<String, String> properties) {
-    return headerBytes(properties, null);
-  }
-
-  /** Account for replacement when the SDK only adds the pathway at serialization time. */
-  public static long headerBytes(Map<String, String> properties, String replacement) {
-    long size = replacement == null ? 0 : PROPAGATION_KEY_BASE64.length() + replacement.length();
+    long size = 0;
     if (properties != null) {
       for (Map.Entry<String, String> entry : properties.entrySet()) {
-        String key = entry.getKey();
-        if (replacement == null || !PROPAGATION_KEY_BASE64.equalsIgnoreCase(key)) {
-          size += utf8Bytes(key) + utf8Bytes(entry.getValue());
-        }
+        size += utf8Bytes(entry.getKey()) + utf8Bytes(entry.getValue());
       }
     }
     return size;

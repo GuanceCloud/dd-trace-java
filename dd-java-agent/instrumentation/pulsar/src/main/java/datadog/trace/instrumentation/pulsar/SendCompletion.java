@@ -3,7 +3,6 @@ package datadog.trace.instrumentation.pulsar;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activateSpan;
 
 import datadog.context.ContextScope;
-import datadog.trace.bootstrap.ContextStore;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
 import datadog.trace.bootstrap.instrumentation.java.concurrent.SkipCompletableFutureContextCapture;
 import java.util.concurrent.CompletableFuture;
@@ -20,55 +19,29 @@ public final class SendCompletion
   private Throwable failure;
   private boolean completed;
   private int scopes = 1;
-  private boolean wrapped;
-  private volatile boolean sharedFuture;
 
   public SendCompletion(AgentSpan span) {
     pending = span;
   }
 
-  public SendCallback bind(
-      SendCallback callback, ContextStore<SendCallback, SendCompletion> store) {
-    try {
-      // Pulsar checks its own callback's concrete type during batching. Its future is per send.
-      if (callback.getClass().getName().startsWith(SDK_CALLBACK_PREFIX)) {
-        store.put(callback, this);
-        return callback;
-      }
-      SendCallback proxy = CallbackWrapper.wrap(callback, this);
-      wrapped = true;
-      try {
-        CompletableFuture<MessageId> future = callback.getFuture();
-        if (future != null && !future.isDone()) {
-          CallbackWrapper.observe(future, this);
-        }
-      } catch (Throwable ignored) {
-        // Custom callbacks may only signal completion through sendComplete.
-      }
-      return proxy;
-    } catch (Throwable ignored) {
-      // Preserve the original callback when instrumentation cannot bind it.
-      return callback;
-    }
-  }
-
-  void disownFuture() {
-    sharedFuture = true;
+  // Only the SDK callback has a distinct future per send. Leave custom callbacks untouched.
+  public static boolean isSdkCallback(SendCallback callback) {
+    return callback != null && callback.getClass().getName().startsWith(SDK_CALLBACK_PREFIX);
   }
 
   /** A batch only invokes the first sendComplete, but every message has its own future. */
   public void onSendExit(SendCallback callback, Throwable error, ContextScope scope) {
+    boolean observed = false;
     try {
-      if (error == null && !wrapped) {
+      if (error == null) {
         CompletableFuture<MessageId> future = callback.getFuture();
         if (future != null) {
           future.whenComplete(this);
+          observed = true;
         }
       }
-    } catch (Throwable ignored) {
-      // Keep sendComplete as the fallback if the future is unavailable.
     } finally {
-      close(scope, error, error != null);
+      close(scope, error, !observed);
     }
   }
 
@@ -105,9 +78,7 @@ public final class SendCompletion
 
   @Override
   public void accept(MessageId id, Throwable error) {
-    if (!sharedFuture) {
-      signal(error, true, false);
-    }
+    signal(error, true, false);
   }
 
   private void signal(Throwable error, boolean done, boolean closingScope) {

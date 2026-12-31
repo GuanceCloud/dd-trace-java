@@ -1,5 +1,6 @@
 package datadog.trace.instrumentation.pulsar;
 
+import static datadog.context.propagation.Propagators.defaultPropagator;
 import static datadog.trace.api.datastreams.DataStreamsTags.Direction.INBOUND;
 import static datadog.trace.api.datastreams.DataStreamsTags.Direction.OUTBOUND;
 import static datadog.trace.api.datastreams.PathwayContext.PROPAGATION_KEY_BASE64;
@@ -51,45 +52,57 @@ final class PulsarDataStreams {
     }
   }
 
-  private static boolean fits(ProducerImpl<?> producer, MessageMetadata metadata, int size)
+  private static long availableBytes(ProducerImpl<?> producer, int size)
       throws ReflectiveOperationException {
     if (SIZE_LIMIT == null || size < 0) {
-      return false;
+      return 0;
     }
     boolean global = Modifier.isStatic(SIZE_LIMIT.getModifiers());
     Object receiver = global ? null : producer == null ? null : producer.getConnectionHandler();
     if (!global && receiver == null) {
-      return false;
-    }
-    int limit = (int) SIZE_LIMIT.invoke(receiver);
-    long available = (long) limit - size - SDK_RESERVE;
-    if (available < PROPERTY_RESERVE) {
-      return false;
+      return 0;
     }
     String name = producer == null ? null : producer.getProducerName();
-    if (name != null) {
-      available -= 3L * name.length();
-    }
-    int matches = 0;
-    for (int i = 0; i < metadata.getPropertiesCount(); i++) {
-      if (PROPAGATION_KEY_BASE64.equalsIgnoreCase(metadata.getPropertyAt(i).getKey())) {
-        matches++;
-      }
-    }
-    // Updating an existing nested KeyValue does not invalidate its parent's cached size.
-    // Measure a snapshot in that case. Adding a new property invalidates the cache itself.
-    MessageMetadata measured = matches == 0 ? metadata : new MessageMetadata().copyFrom(metadata);
-    return measured.getSerializedSize()
-        <= available - (long) Math.max(matches, 1) * PROPERTY_RESERVE;
+    return (int) SIZE_LIMIT.invoke(receiver)
+        - (long) size
+        - SDK_RESERVE
+        - (name == null ? 0 : 3L * name.length());
   }
 
   static void produce(AgentSpan span, PulsarRequest request, ProducerImpl<?> producer, int size) {
-    if (!traceConfig().isDataStreamsEnabled() || !(request.getMessage() instanceof MessageImpl)) {
+    if (!(request.getMessage() instanceof MessageImpl)) {
       return;
     }
     try {
       MessageMetadata metadata = ((MessageImpl<?>) request.getMessage()).getMessageBuilder();
-      if (!fits(producer, metadata, size)) {
+      // Stage trace headers too. A partial injection can push a valid send over the SDK limit.
+      long available = availableBytes(producer, size) - metadata.getSerializedSize();
+      if (available <= 0) {
+        return;
+      }
+      MessageMetadata trace = new MessageMetadata();
+      defaultPropagator()
+          .inject(
+              span,
+              trace,
+              (headers, key, value) -> headers.addProperty().setKey(key).setValue(value));
+      available -= trace.getSerializedSize();
+      if (available < 0) {
+        return;
+      }
+      for (int i = 0; i < trace.getPropertiesCount(); i++) {
+        metadata.addProperty().copyFrom(trace.getPropertyAt(i));
+      }
+      if (!traceConfig().isDataStreamsEnabled()) {
+        return;
+      }
+      int matches = 0;
+      for (int i = 0; i < metadata.getPropertiesCount(); i++) {
+        if (PROPAGATION_KEY_BASE64.equalsIgnoreCase(metadata.getPropertyAt(i).getKey())) {
+          matches++;
+        }
+      }
+      if (available < (long) Math.max(matches, 1) * PROPERTY_RESERVE) {
         return;
       }
       // This runs once per logical message, before compression and client-side batching.

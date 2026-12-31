@@ -22,24 +22,11 @@ public final class ConsumerData
     this.subscription = subscription;
   }
 
-  public <T> CompletableFuture<T> observeAsync(CompletableFuture<T> source, boolean pooled) {
+  public void observeAsync(CompletableFuture<?> source, boolean pooled) {
+    // On a pending future the application may release a pooled record before our callback runs.
     if (!pooled || source.isDone()) {
-      return observe(source);
+      source.whenComplete(this);
     }
-    // A later user callback may release a pooled message before a sibling whenComplete runs.
-    PooledReceive<T> delivery = new PooledReceive<>(source, this);
-    source.whenComplete(delivery);
-    return delivery;
-  }
-
-  public <T> T observe(T result) {
-    if (result instanceof CompletableFuture) {
-      // Observe completion without replacing the SDK future or changing cancellation.
-      ((CompletableFuture<?>) result).whenComplete(this);
-    } else {
-      accept(result, null);
-    }
-    return result;
   }
 
   @Override

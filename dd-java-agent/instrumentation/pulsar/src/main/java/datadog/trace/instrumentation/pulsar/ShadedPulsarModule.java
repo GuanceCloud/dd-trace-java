@@ -2,6 +2,7 @@ package datadog.trace.instrumentation.pulsar;
 
 import com.google.auto.service.AutoService;
 import datadog.trace.agent.tooling.InstrumenterModule;
+import datadog.trace.api.Config;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -12,6 +13,12 @@ public final class ShadedPulsarModule extends PulsarModule {
 
   public ShadedPulsarModule() {
     super(PREFIX + IMPL);
+  }
+
+  // The original tracing integration does not instrument the relocated 5.x client.
+  @Override
+  public boolean isEnabled() {
+    return super.isEnabled() && Config.get().isDataStreamsEnabled();
   }
 
   @Override

@@ -5,63 +5,62 @@ import static java.util.Collections.singletonMap;
 import static net.bytebuddy.matcher.ElementMatchers.named;
 import static net.bytebuddy.matcher.ElementMatchers.namedOneOf;
 import static net.bytebuddy.matcher.ElementMatchers.takesArgument;
-import static net.bytebuddy.matcher.ElementMatchers.takesArguments;
 
 import com.google.auto.service.AutoService;
 import datadog.trace.agent.tooling.Instrumenter;
 import datadog.trace.agent.tooling.InstrumenterModule;
 import datadog.trace.bootstrap.InstrumentationContext;
-import java.util.Collection;
+import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
+import java.io.IOException;
 import java.util.Map;
 import net.bytebuddy.asm.Advice;
-import org.apache.rocketmq.client.producer.DefaultMQProducer;
+import org.apache.rocketmq.client.hook.SendMessageContext;
+import org.apache.rocketmq.client.impl.producer.DefaultMQProducerImpl;
 import org.apache.rocketmq.common.message.Message;
-import org.apache.rocketmq.common.message.MessageBatch;
 
 @AutoService(InstrumenterModule.class)
 public class RocketMqSendLoopInstrumentation extends InstrumenterModule.Tracing
-    implements Instrumenter.ForKnownTypes, Instrumenter.HasMethodAdvice {
+    implements Instrumenter.ForSingleType, Instrumenter.HasMethodAdvice {
   public RocketMqSendLoopInstrumentation() {
     super("rocketmq", "rocketmq-client");
   }
 
   @Override
-  public String[] knownMatchingTypes() {
-    return new String[] {
-      "org.apache.rocketmq.client.producer.DefaultMQProducer",
-      "org.apache.rocketmq.client.impl.producer.DefaultMQProducerImpl"
-    };
+  public String instrumentedType() {
+    return "org.apache.rocketmq.client.impl.producer.DefaultMQProducerImpl";
   }
 
   @Override
   public Map<String, String> contextStore() {
     return singletonMap(
-        "org.apache.rocketmq.common.message.MessageBatch",
-        packageName + ".RocketMqSendState$PreparedBatch");
+        "org.apache.rocketmq.client.hook.SendMessageContext", AgentSpan.class.getName());
   }
 
   @Override
   public void methodAdvice(MethodTransformer transformer) {
     transformer.applyAdvice(
-        named("batch").and(takesArguments(Collection.class)),
-        RocketMqSendLoopInstrumentation.class.getName() + "$BatchAdvice");
+        named("executeSendMessageHookBefore")
+            .and(takesArgument(0, named("org.apache.rocketmq.client.hook.SendMessageContext"))),
+        RocketMqSendLoopInstrumentation.class.getName() + "$AfterHooks");
     transformer.applyAdvice(
         namedOneOf("sendDefaultImpl", "sendKernelImpl")
             .and(takesArgument(0, named("org.apache.rocketmq.common.message.Message"))),
         RocketMqSendLoopInstrumentation.class.getName() + "$SendAdvice");
   }
 
-  public static final class BatchAdvice {
+  public static final class AfterHooks {
     @Advice.OnMethodExit(suppress = Throwable.class)
     public static void exit(
-        @Advice.This DefaultMQProducer producer, @Advice.Return MessageBatch messages) {
-      if (messages != null && traceConfig().isDataStreamsEnabled()) {
-        RocketMqSendState.PreparedBatch batch =
-            RocketMqSendState.prepareBatch(messages, producer.getMaxMessageSize());
-        if (batch != null) {
-          InstrumentationContext.get(MessageBatch.class, RocketMqSendState.PreparedBatch.class)
-              .put(messages, batch);
-        }
+        @Advice.This DefaultMQProducerImpl producer, @Advice.Argument(0) SendMessageContext context)
+        throws IOException {
+      if (!traceConfig().isDataStreamsEnabled()) {
+        return;
+      }
+      RocketMqSendState state = RocketMqSendState.current(context.getMessage());
+      if (state != null) {
+        AgentSpan span =
+            InstrumentationContext.get(SendMessageContext.class, AgentSpan.class).get(context);
+        state.checkpoint(span, producer.getDefaultMQProducer().getMaxMessageSize());
       }
     }
   }
@@ -69,12 +68,6 @@ public class RocketMqSendLoopInstrumentation extends InstrumenterModule.Tracing
   public static class SendAdvice {
     @Advice.OnMethodEnter(suppress = Throwable.class)
     public static RocketMqSendState enter(@Advice.Argument(0) Message message) {
-      if (message instanceof MessageBatch && traceConfig().isDataStreamsEnabled()) {
-        return RocketMqSendState.enterBatch(
-            (MessageBatch) message,
-            InstrumentationContext.get(MessageBatch.class, RocketMqSendState.PreparedBatch.class)
-                .remove((MessageBatch) message));
-      }
       return RocketMqSendState.enter(message);
     }
 

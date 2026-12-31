@@ -1,9 +1,7 @@
 package datadog.trace.instrumentation.pulsar;
 
-import static datadog.context.propagation.Propagators.defaultPropagator;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.activateSpan;
 import static datadog.trace.bootstrap.instrumentation.api.AgentTracer.startSpan;
-import static datadog.trace.instrumentation.pulsar.MessageTextMapSetter.SETTER;
 
 import datadog.context.ContextScope;
 import datadog.trace.bootstrap.instrumentation.api.AgentSpan;
@@ -55,7 +53,6 @@ public class ProducerDecorator extends BaseDecorator {
       span.setTag("messaging.id", request.getMessage().getMessageId());
 
       span.setSpanType("queue");
-      defaultPropagator().inject(span, request, SETTER);
       PulsarDataStreams.produce(span, request, producer, size);
       return activateSpan(span);
     } catch (Throwable failure) {

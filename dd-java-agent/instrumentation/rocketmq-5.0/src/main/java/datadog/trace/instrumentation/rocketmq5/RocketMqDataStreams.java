@@ -69,7 +69,7 @@ public final class RocketMqDataStreams {
     private static final int MAX_USER_PROPERTIES = 128;
     private static final int MAX_PROPERTY_BYTES = 16 * 1024;
     private final String encoded;
-    private final MessageCheckpoint point;
+    private MessageCheckpoint point;
 
     private PendingSend(String encoded, MessageCheckpoint point) {
       this.encoded = encoded;
@@ -93,14 +93,16 @@ public final class RocketMqDataStreams {
       for (String key : system.getKeysList()) {
         available -= utf8Bytes(key);
       }
-      long headers = headerBytes(serialized.getUserPropertiesMap(), encoded);
+      long headers = headerBytes(builder.getUserPropertiesMap());
       if (headers > available) {
         return serialized;
       }
       apache.rocketmq.v2.Message result = builder.build();
-      // submit drains the saved point. Concurrent retries must not submit it twice.
-      synchronized (point) {
-        point.submit(AgentTracer.get().getDataStreamsMonitoring(), null, headers);
+      synchronized (this) {
+        if (point != null) {
+          point.submit(AgentTracer.get().getDataStreamsMonitoring(), null, headers);
+          point = null;
+        }
       }
       return result;
     }

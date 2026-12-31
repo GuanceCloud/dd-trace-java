@@ -75,8 +75,7 @@ class PulsarDataStreamsForkedTest extends AbstractInstrumentationTest {
     if (!largeBody) {
       metadata.addProperty().setKey(PROPAGATION_KEY_BASE64).setValue("forwarded");
     }
-    // Leave space for the tracing headers, but not for an additional SDK metadata reserve.
-    int payload = ClientCnx.getMaxMessageSize() - metadata.getSerializedSize() - 768;
+    int payload = ClientCnx.getMaxMessageSize() - metadata.getSerializedSize() - 32;
     MessageImpl<byte[]> message =
         MessageImpl.create(metadata, ByteBuffer.allocate(payload), Schema.BYTES, topic);
     ContextScope scope = ProducerDecorator.start(PulsarRequest.create(message));
@@ -85,15 +84,10 @@ class PulsarDataStreamsForkedTest extends AbstractInstrumentationTest {
       MessageMetadata wire = message.getMessageBuilder();
       assertTrue((long) wire.getSerializedSize() + message.size() <= ClientCnx.getMaxMessageSize());
       assertEquals(value, wire.getPropertyAt(0).getValue());
-      assertTrue(
-          wire.getPropertiesList().stream().anyMatch(p -> "x-datadog-trace-id".equals(p.getKey())));
-      assertEquals(
-          largeBody ? null : "forwarded",
-          wire.getPropertiesList().stream()
-              .filter(p -> PROPAGATION_KEY_BASE64.equals(p.getKey()))
-              .map(p -> p.getValue())
-              .findFirst()
-              .orElse(null));
+      assertEquals(largeBody ? 1 : 2, wire.getPropertiesCount());
+      if (!largeBody) {
+        assertEquals("forwarded", wire.getPropertyAt(1).getValue());
+      }
       assertEquals(0, send.spanContext().getPathwayContext().getHash());
     } finally {
       scope.close();
@@ -110,7 +104,7 @@ class PulsarDataStreamsForkedTest extends AbstractInstrumentationTest {
   @Test
   void analyticsRateReachesProducerConsumerAndListener() throws Exception {
     Message<byte[]> record = publish("analytics", 32);
-    new ConsumerData(BROKER, SUBSCRIPTION).observe(record);
+    new ConsumerData(BROKER, SUBSCRIPTION).accept(record, null);
     new MessageListenerWrapper<byte[]>((c, m) -> {}).received(consumer(), record);
     writer.waitForTraces(3);
     for (int index = 0; index < 3; index++) {
@@ -140,7 +134,7 @@ class PulsarDataStreamsForkedTest extends AbstractInstrumentationTest {
             false,
             0L);
     assertEquals("上海🌐", message.getProperty("租户"));
-    new ConsumerData(BROKER, SUBSCRIPTION).observe(message);
+    new ConsumerData(BROKER, SUBSCRIPTION).accept(message, null);
     // 12 body bytes + 6 key bytes + 10 value bytes.
     new PollingConditions(TIMEOUT_SECONDS)
         .eventually(() ->
@@ -166,7 +160,7 @@ class PulsarDataStreamsForkedTest extends AbstractInstrumentationTest {
         };
     ConsumerData consumer = new ConsumerData(BROKER, SUBSCRIPTION);
     CompletableFuture<Messages<byte[]>> source = new CompletableFuture<>();
-    assertSame(source, consumer.observe(source));
+    consumer.observeAsync(source, false);
     source.complete(batch);
     assertSame(batch, source.join());
     new PollingConditions(TIMEOUT_SECONDS)
@@ -177,41 +171,17 @@ class PulsarDataStreamsForkedTest extends AbstractInstrumentationTest {
   }
 
   @Test
-  void pooledReceivesAreObservedBeforeImmediateRelease() {
+  void pooledReceiveOnlyReadsMessagesBeforeHandingThemToTheCaller() {
     ConsumerData consumer = new ConsumerData(BROKER, SUBSCRIPTION);
-    CompletableFuture<Message<byte[]>> single = new CompletableFuture<>();
-    CompletableFuture<Void> released =
-        consumer.observeAsync(single, true).thenAccept(Message::release);
-    single.complete(pooledMessage("pooled-single"));
-    released.join();
-
-    List<Message<byte[]>> records =
-        asList(pooledMessage("pooled-first"), pooledMessage("pooled-second"));
-    Messages<byte[]> batch =
-        new Messages<byte[]>() {
-          @Override
-          public int size() {
-            return records.size();
-          }
-
-          @Override
-          public Iterator<Message<byte[]>> iterator() {
-            return records.iterator();
-          }
-        };
-    CompletableFuture<Messages<byte[]>> source = new CompletableFuture<>();
-    CompletableFuture<Void> allReleased =
-        consumer
-            .observeAsync(source, true)
-            .thenAccept(messages -> messages.forEach(Message::release));
-    source.complete(batch);
-    allReleased.join();
-    new PollingConditions(TIMEOUT_SECONDS)
-        .eventually(() -> {
-          group("pooled-single", "in");
-          group("pooled-first", "in");
-          group("pooled-second", "in");
-        });
+    CompletableFuture<Message<byte[]>> pending = new CompletableFuture<>();
+    consumer.observeAsync(pending, true);
+    assertEquals(0, pending.getNumberOfDependents());
+    pending.thenAccept(Message::release);
+    pending.complete(pooledMessage("pending"));
+    Message<byte[]> ready = pooledMessage("ready");
+    consumer.observeAsync(completedFuture(ready), true);
+    ready.release();
+    new PollingConditions(TIMEOUT_SECONDS).eventually(() -> group("ready", "in"));
   }
 
   private static Message<byte[]> pooledMessage(String topic) {
@@ -260,7 +230,7 @@ class PulsarDataStreamsForkedTest extends AbstractInstrumentationTest {
               .filter(p -> PROPAGATION_KEY_BASE64.equalsIgnoreCase(p.getKey()))
               .allMatch(
                   p -> PROPAGATION_KEY_BASE64.equals(p.getKey()) && fresh.equals(p.getValue())));
-      new ConsumerData(BROKER, SUBSCRIPTION).observe(received);
+      new ConsumerData(BROKER, SUBSCRIPTION).accept(received, null);
       new PollingConditions(TIMEOUT_SECONDS).eventually(() -> assertLinked(topic, received));
     }
   }
@@ -269,7 +239,7 @@ class PulsarDataStreamsForkedTest extends AbstractInstrumentationTest {
   @WithConfig(key = TRACE_PROPAGATION_BEHAVIOR_EXTRACT, value = "restart")
   void restartedTracePreservesReceivePathway() {
     Message<byte[]> message = publish("restart", 64);
-    new ConsumerData(BROKER, SUBSCRIPTION).observe(message);
+    new ConsumerData(BROKER, SUBSCRIPTION).accept(message, null);
     new PollingConditions(TIMEOUT_SECONDS).eventually(() -> assertLinked("restart", message));
   }
 
@@ -292,11 +262,11 @@ class PulsarDataStreamsForkedTest extends AbstractInstrumentationTest {
     String topic = "single";
     ConsumerData consumer = new ConsumerData(BROKER, SUBSCRIPTION);
     Message<byte[]> message = publish(topic, 256);
-    consumer.observe(completedFuture(null));
+    consumer.observeAsync(completedFuture(null), false);
     CompletableFuture<Message<byte[]>> cancelled = new CompletableFuture<>();
-    consumer.observe(cancelled);
+    consumer.observeAsync(cancelled, false);
     cancelled.cancel(false);
-    assertSame(message, consumer.observe(completedFuture(message)).join());
+    consumer.observeAsync(completedFuture(message), false);
     new PollingConditions(TIMEOUT_SECONDS).eventually(() -> assertLinked(topic, message));
   }
 

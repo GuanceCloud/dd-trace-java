@@ -88,12 +88,12 @@ public final class ConsumerImplInstrumentation
     public static void exit(
         @Advice.This Consumer<?> consumer,
         @Advice.FieldValue("conf") ConsumerConfigurationData<?> conf,
-        @Advice.Return(readOnly = false) CompletableFuture<?> result) {
+        @Advice.Return CompletableFuture<?> result) {
       if (result != null) {
         ConsumerData data =
             InstrumentationContext.get(Consumer.class, ConsumerData.class).get(consumer);
         if (data != null) {
-          result = data.observeAsync(result, conf.isPoolMessages());
+          data.observeAsync(result, conf.isPoolMessages());
         }
       }
     }
@@ -106,7 +106,7 @@ public final class ConsumerImplInstrumentation
         ConsumerData data =
             InstrumentationContext.get(Consumer.class, ConsumerData.class).get(consumer);
         if (data != null) {
-          data.observe(result);
+          data.accept(result, null);
         }
       }
     }

@@ -19,22 +19,26 @@ import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicReference;
 import org.apache.pulsar.client.api.Message;
 import org.apache.pulsar.client.api.MessageId;
 import org.apache.pulsar.client.api.Schema;
+import org.apache.pulsar.client.impl.ClientCnx;
 import org.apache.pulsar.client.impl.MessageImpl;
 import org.apache.pulsar.client.impl.SendCallback;
 import org.apache.pulsar.common.api.proto.MessageMetadata;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import test.pulsar.PulsarCallback;
 
 class PulsarScopeTest extends AbstractInstrumentationTest {
-  @Test
-  void disabledDsmDoesNotAddPathwayProperties() {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void disabledDsmPreservesTracingWhenHeadersFit(boolean nearLimit) {
+    int size = nearLimit ? ClientCnx.getMaxMessageSize() - 32 : 16;
     MessageImpl<byte[]> message =
-        MessageImpl.create(new MessageMetadata(), ByteBuffer.allocate(16), Schema.BYTES, "orders");
+        MessageImpl.create(
+            new MessageMetadata(), ByteBuffer.allocate(size), Schema.BYTES, "orders");
     ContextScope scope =
         ProducerDecorator.start(
             PulsarRequest.create(
@@ -42,6 +46,10 @@ class PulsarScopeTest extends AbstractInstrumentationTest {
     AgentSpan send = AgentSpan.fromScope(scope);
     scope.close();
     send.finish();
+    assertEquals(
+        !nearLimit,
+        message.getMessageBuilder().getPropertiesList().stream()
+            .anyMatch(p -> "x-datadog-trace-id".equals(p.getKey())));
     assertFalse(
         message.getMessageBuilder().getPropertiesList().stream()
             .anyMatch(p -> PROPAGATION_KEY_BASE64.equals(p.getKey())));
@@ -83,7 +91,7 @@ class PulsarScopeTest extends AbstractInstrumentationTest {
   }
 
   @Test
-  void realProducerSynchronousRejectionRestoresParent() throws Exception {
+  void customCallbackIsLeftToTheClient() throws Exception {
     org.apache.pulsar.client.impl.ProducerImpl<?> producer =
         new org.objenesis.ObjenesisStd()
             .newInstance(org.apache.pulsar.client.impl.ProducerImpl.class);
@@ -101,7 +109,7 @@ class PulsarScopeTest extends AbstractInstrumentationTest {
       parent.finish();
     }
     writer.waitForTraces(1);
-    assertEquals(2, writer.get(0).size());
+    assertEquals(1, writer.get(0).size());
   }
 
   @Test
@@ -203,122 +211,6 @@ class PulsarScopeTest extends AbstractInstrumentationTest {
   }
 
   @Test
-  void reusedCallbackWithoutFutureEndsOnlyItsOwnSendAndReportsLateErrors() throws Exception {
-    SendCallback callback =
-        (SendCallback)
-            Proxy.newProxyInstance(
-                getClass().getClassLoader(),
-                new Class<?>[] {SendCallback.class},
-                (proxy, method, args) -> {
-                  if ("getFuture".equals(method.getName())) {
-                    throw new UnsupportedOperationException();
-                  }
-                  return null;
-                });
-    SendCompletion first = new SendCompletion(startSpan("pulsar", "first"));
-    SendCompletion second = new SendCompletion(startSpan("pulsar", "second"));
-    SendCallback one =
-        first.bind(callback, testContextStore(SendCallback.class, SendCompletion.class));
-    SendCallback two =
-        second.bind(callback, testContextStore(SendCallback.class, SendCompletion.class));
-    first.onSendExit(callback, null, null);
-    second.onSendExit(callback, null, null);
-    assertEquals(0, writer.size());
-    two.sendComplete(new IllegalStateException("failed"));
-    assertEquals(1, writer.size());
-    assertEquals("second", writer.get(0).get(0).getOperationName().toString());
-    assertEquals(1, writer.get(0).get(0).getError());
-    one.sendComplete(null);
-    assertEquals(2, writer.size());
-    assertEquals(0, writer.get(1).get(0).getError());
-  }
-
-  @Test
-  void reusedCallbackTracksDistinctBatchFuturesAndNonconsecutiveSharing() {
-    CompletableFuture<MessageId> shared = new CompletableFuture<>();
-    AtomicReference<CompletableFuture<MessageId>> current = new AtomicReference<>(shared);
-    SendCallback callback =
-        (SendCallback)
-            Proxy.newProxyInstance(
-                getClass().getClassLoader(),
-                new Class<?>[] {SendCallback.class},
-                (proxy, method, args) ->
-                    "getFuture".equals(method.getName()) ? current.get() : null);
-    SendCallback first = sendWith(callback, "first");
-    CompletableFuture<MessageId> unique = new CompletableFuture<>();
-    current.set(unique);
-    sendWith(callback, "unique");
-    current.set(shared);
-    SendCallback third = sendWith(callback, "third");
-    shared.complete(MessageId.latest);
-    assertEquals(0, writer.size());
-    unique.complete(MessageId.latest);
-    assertEquals(1, writer.size());
-    assertEquals("unique", writer.get(0).get(0).getOperationName().toString());
-    third.sendComplete(null);
-    first.sendComplete(new IllegalStateException("failed"));
-    assertEquals(3, writer.size());
-    assertEquals(1, writer.get(2).get(0).getError());
-
-    CompletableFuture<MessageId> next = new CompletableFuture<>();
-    current.set(next);
-    sendWith(callback, "next");
-    next.completeExceptionally(new IllegalStateException("late failure"));
-    assertEquals(4, writer.size());
-    assertEquals(1, writer.get(3).get(0).getError());
-  }
-
-  private static SendCallback sendWith(SendCallback callback, String operation) {
-    SendCompletion completion = new SendCompletion(startSpan("pulsar", operation));
-    SendCallback bound =
-        completion.bind(callback, testContextStore(SendCallback.class, SendCompletion.class));
-    completion.onSendExit(bound, null, null);
-    return bound;
-  }
-
-  @Test
-  void sharedFutureCannotCompleteAnotherInvocation() {
-    PulsarCallback callback = new PulsarCallback();
-    SendCompletion first = new SendCompletion(startSpan("pulsar", "first"));
-    SendCompletion second = new SendCompletion(startSpan("pulsar", "second"));
-    SendCallback one =
-        first.bind(callback, testContextStore(SendCallback.class, SendCompletion.class));
-    first.onSendExit(callback, null, null);
-    SendCallback two =
-        second.bind(callback, testContextStore(SendCallback.class, SendCompletion.class));
-    two.sendComplete(null);
-    assertEquals(0, writer.size());
-    second.onSendExit(callback, null, null);
-    assertEquals(1, writer.size());
-    assertEquals("second", writer.get(0).get(0).getOperationName().toString());
-    one.sendComplete(new IllegalStateException("failed"));
-    assertEquals(2, writer.size());
-    assertEquals(1, writer.get(1).get(0).getError());
-  }
-
-  @Test
-  void telemetryFailureCannotReplaceCallbackException() {
-    RuntimeException business =
-        new IllegalStateException("callback") {
-          @Override
-          public Throwable getCause() {
-            throw new IllegalStateException("cannot inspect exception");
-          }
-        };
-    PulsarCallback callback =
-        new PulsarCallback(() -> {
-          throw business;
-        });
-    SendCompletion completion = new SendCompletion(startSpan("pulsar", "callback"));
-    SendCallback bound =
-        completion.bind(callback, testContextStore(SendCallback.class, SendCompletion.class));
-    completion.onSendExit(bound, null, null);
-    assertSame(business, assertThrows(IllegalStateException.class, () -> bound.sendComplete(null)));
-    assertNull(activeSpan());
-    assertEquals(1, writer.size());
-  }
-
-  @Test
   void inlineFutureSuccessDoesNotHideCallbackFailureOrFinishInsideScope() {
     AgentSpan send = startSpan("pulsar", "send");
     SendCompletion completion = new SendCompletion(send);
@@ -334,10 +226,9 @@ class PulsarScopeTest extends AbstractInstrumentationTest {
                 throw error;
               }
             });
-    SendCallback bound =
-        completion.bind(callback, testContextStore(SendCallback.class, SendCompletion.class));
+    testContextStore(SendCallback.class, SendCompletion.class).put(callback, completion);
     completion.onSendExit(callback, null, activateSpan(send));
-    assertSame(error, assertThrows(IllegalStateException.class, () -> bound.sendComplete(null)));
+    assertSame(error, assertThrows(IllegalStateException.class, () -> callback.sendComplete(null)));
     assertNull(activeSpan());
     assertEquals(1, writer.size());
     assertEquals(1, writer.get(0).get(0).getError());
