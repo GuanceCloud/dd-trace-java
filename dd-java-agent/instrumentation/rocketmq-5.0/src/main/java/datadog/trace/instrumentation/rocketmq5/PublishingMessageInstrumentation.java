@@ -12,12 +12,13 @@ import com.google.auto.service.AutoService;
 import datadog.trace.agent.tooling.Instrumenter;
 import datadog.trace.agent.tooling.InstrumenterModule;
 import datadog.trace.bootstrap.InstrumentationContext;
+import datadog.trace.instrumentation.rocketmq5.RocketMqDataStreams.PendingSend;
 import java.io.IOException;
 import java.util.Map;
 import net.bytebuddy.asm.Advice;
 import org.apache.rocketmq.client.java.message.PublishingMessageImpl;
 
-/** The SDK creates a publishing message once per send, then serializes it again on retries. */
+/** Transactional sends can wrap twice. Retries serialize the same publishing message again. */
 @AutoService(InstrumenterModule.class)
 public class PublishingMessageInstrumentation extends InstrumenterModule.Tracing
     implements Instrumenter.ForSingleType, Instrumenter.HasMethodAdvice {
@@ -32,7 +33,7 @@ public class PublishingMessageInstrumentation extends InstrumenterModule.Tracing
 
   @Override
   public Map<String, String> contextStore() {
-    return singletonMap(instrumentedType(), String.class.getName());
+    return singletonMap(instrumentedType(), PendingSend.class.getName());
   }
 
   @Override
@@ -59,7 +60,7 @@ public class PublishingMessageInstrumentation extends InstrumenterModule.Tracing
         RocketMqDataStreams.publish(
             message,
             transactional ? source : null,
-            InstrumentationContext.get(PublishingMessageImpl.class, String.class));
+            InstrumentationContext.get(PublishingMessageImpl.class, PendingSend.class));
       }
     }
   }
@@ -70,10 +71,10 @@ public class PublishingMessageInstrumentation extends InstrumenterModule.Tracing
         @Advice.This PublishingMessageImpl message,
         @Advice.Return(readOnly = false) Message serialized) {
       if (traceConfig().isDataStreamsEnabled()) {
-        String encoded =
-            InstrumentationContext.get(PublishingMessageImpl.class, String.class).get(message);
-        if (encoded != null) {
-          serialized = RocketMqDataStreams.withPathway(serialized, encoded);
+        PendingSend send =
+            InstrumentationContext.get(PublishingMessageImpl.class, PendingSend.class).get(message);
+        if (send != null) {
+          serialized = send.withPathway(serialized);
         }
       }
     }

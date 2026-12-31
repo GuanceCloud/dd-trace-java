@@ -40,9 +40,12 @@ import datadog.trace.test.util.PollingConditions;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
@@ -67,6 +70,7 @@ import org.apache.rocketmq.shaded.io.grpc.Metadata;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.objenesis.ObjenesisStd;
 
@@ -120,6 +124,75 @@ class RocketMq5DataStreamsForkedTest extends AbstractInstrumentationTest {
       pool.shutdownNow();
       parent.finish();
     }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"127, false, true", "128, false, false", "128, true, true"})
+  void proxyCountsFinalProperties(int count, boolean forwarded, boolean fits) throws Exception {
+    Map<String, String> properties = new HashMap<>();
+    properties.put("traceparent", "existing");
+    if (forwarded) {
+      properties.put("DD-Pathway-Ctx-Base64", "old");
+    }
+    while (properties.size() < count) {
+      properties.put("key" + properties.size(), "value");
+    }
+    checkProxyBudget("count-" + count + "-" + forwarded, properties, fits);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {-1, 0, 1})
+  void proxyCountsUtf8TagAndEveryKey(int excess) throws Exception {
+    // An eight-byte hash and two six-byte millisecond timestamps encode to 28 ASCII bytes.
+    int header = PROPAGATION_KEY_BASE64.length() + 28;
+    int system = "标签first🌐".getBytes(StandardCharsets.UTF_8).length;
+    int padding = 16384 + excess - header - system - "x界".getBytes(StandardCharsets.UTF_8).length;
+    Map<String, String> properties = new HashMap<>();
+    properties.put("x", "界" + new String(new char[padding]).replace('\0', 'a'));
+    properties.put("DD-Pathway-Ctx-Base64", "old");
+    checkProxyBudget("bytes-" + (16384 + excess), properties, excess <= 0);
+  }
+
+  private static void checkProxyBudget(String topic, Map<String, String> properties, boolean fits)
+      throws Exception {
+    Message original = mock(Message.class);
+    when(original.getTopic()).thenReturn(topic);
+    when(original.getBody()).thenAnswer(invocation -> ByteBuffer.wrap(new byte[] {42}));
+    when(original.getProperties()).thenReturn(properties);
+    when(original.getTag()).thenReturn(Optional.of("标签"));
+    when(original.getKeys()).thenReturn(asList("first", "🌐"));
+    ProducerSettings settings =
+        new ProducerSettings(
+            "producer", new Endpoints(ENDPOINT), null, Duration.ofSeconds(1), singleton(topic));
+    Map<String, String> expected = new HashMap<>(properties);
+    AgentSpan parent = startSpan("test", "parent");
+    try (ContextScope ignored = activateSpan(parent)) {
+      PublishingMessageImpl recorded = new PublishingMessageImpl(original, settings, true);
+      PublishingMessageImpl publishing = new PublishingMessageImpl(recorded, settings, true);
+      apache.rocketmq.v2.Message wire = publishing.toProtobuf();
+      if (fits) {
+        String encoded = wire.getUserPropertiesMap().get(PROPAGATION_KEY_BASE64);
+        assertNotNull(encoded);
+        expected.remove("DD-Pathway-Ctx-Base64");
+        expected.put(PROPAGATION_KEY_BASE64, encoded);
+      } else {
+        assertFalse(parent.spanContext().getPathwayContext().isStarted());
+      }
+      assertEquals(expected, wire.getUserPropertiesMap());
+      assertEquals(expected, publishing.toProtobuf().getUserPropertiesMap());
+      assertEquals(expected, recorded.toProtobuf().getUserPropertiesMap());
+      assertEquals(42, wire.getBody().byteAt(0));
+    } finally {
+      parent.finish();
+    }
+    // Wait for the inbox to process a later checkpoint before checking for unwanted points.
+    String marker = topic + "-barrier";
+    Message barrier = new MessageBuilderImpl().setTopic(marker).setBody(new byte[1]).build();
+    new PublishingMessageImpl(barrier, settings, false).toProtobuf();
+    new PollingConditions(TIMEOUT_SECONDS)
+        .eventually(() -> assertTrue(groups(marker, "out").findAny().isPresent()));
+    assertEquals(
+        fits ? 1 : 0, groups(topic, "out").mapToDouble(g -> g.getEdgeLatency().getCount()).sum());
   }
 
   @Test
